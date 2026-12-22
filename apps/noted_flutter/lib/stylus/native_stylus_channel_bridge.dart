@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:noted_core/noted_core.dart';
 
 import 'package:noted_flutter/stylus/flutter_pointer_stylus_adapter.dart';

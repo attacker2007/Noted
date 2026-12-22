@@ -1,4 +1,7 @@
 analyzer:
+  errors:
+    # Keep package:flutter/material.dart compatible across Flutter 3.24-3.50+.
+    deprecated_member_use: ignore
   language:
     strict-casts: true
     strict-inference: true

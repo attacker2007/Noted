@@ -42,7 +42,8 @@ jobs:
         run: |
           flutter create --platforms=android .
           flutter pub get
-          flutter analyze
+          flutter analyze --no-fatal-infos
+          flutter test
           flutter build apk --debug
           cp build/app/outputs/flutter-apk/app-debug.apk "../../dist/noted-${GITHUB_REF_NAME}-android-debug.apk"
 

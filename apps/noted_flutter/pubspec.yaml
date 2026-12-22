@@ -15,5 +15,9 @@ dependencies:
   noted_core:
     path: ../../packages/noted_core
 
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
 flutter:
   uses-material-design: true
