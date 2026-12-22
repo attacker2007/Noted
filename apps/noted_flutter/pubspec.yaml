@@ -1,0 +1,19 @@
+name: noted_flutter
+description: Free, open-source, tablet-first handwriting notes app shell (Milestone 1).
+version: 0.1.0-beta.1+1
+publish_to: none
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+  flutter: '>=3.24.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  noted_core:
+    path: ../../packages/noted_core
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish GitHub Release
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Verify pure Dart core & export sample .noted
+        working-directory: packages/noted_core
+        run: |
+          mkdir -p ../../dist
+          dart pub get --offline
+          dart analyze
+          dart run test/noted_core_test.dart
+          dart run test/canvas_session_test.dart
+          dart run test/library_repository_test.dart
+          dart run test/io_formats_test.dart
+          dart run test/editing_tools_test.dart
+          dart run bin/roundtrip_sample.dart --out ../../dist/sample.noted
+
+      - name: Build Android preview debug APK
+        working-directory: apps/noted_flutter
+        run: |
+          flutter create --platforms=android .
+          flutter pub get
+          flutter analyze
+          flutter build apk --debug
+          cp build/app/outputs/flutter-apk/app-debug.apk "../../dist/noted-${GITHUB_REF_NAME}-android-debug.apk"
+
+      - name: Create GitHub Release
+        run: |
+          PRERELEASE_FLAG=""
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          {
+            printf '%s\n' "Early preview beta release of **Noted** (Milestones 1-5)."
+            printf '\n'
+            printf '%s\n' "- Pure Dart core (\`noted_core\`) verified on CI (36/36 tests + \`dart analyze\`)."
+            printf '%s\n' "- Android artifact is a **debug-signed preview APK** for testing on tablets/phones."
+            printf '%s\n' "- Includes \`sample.noted\` (\`.noted\` v1.0.0 lossless archive sample)."
+            printf '\n'
+            printf '%s\n' "### Known Beta Limitations"
+            printf '%s\n' "- Default library storage currently uses \`Directory.systemTemp\` until the OS app-documents path plugin is wired."
+            printf '%s\n' "- Compiled native Android (Kotlin) / iOS (Swift) stylus plugins, OS file picker, and native PDF page preview rendering are still planned."
+          } > dist/release-notes.md
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/noted-${GITHUB_REF_NAME}-android-debug.apk" \
+            "dist/sample.noted" \
+            --title "Noted ${GITHUB_REF_NAME}" \
+            --notes-file dist/release-notes.md \
+            --generate-notes \
+            $PRERELEASE_FLAG

@@ -1,0 +1,33 @@
+# Dart & Flutter
+.dart_tool/
+.packages
+.pub/
+.pub-cache/
+pubspec.lock
+build/
+coverage/
+**/doc/api/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Native build artifacts (generated locally when running Flutter)
+apps/noted_flutter/android/.gradle/
+apps/noted_flutter/android/local.properties
+apps/noted_flutter/android/key.properties
+apps/noted_flutter/ios/Pods/
+apps/noted_flutter/ios/.symlinks/
+apps/noted_flutter/ios/Flutter/Flutter.framework
+apps/noted_flutter/ios/Flutter/Flutter.podspec
+apps/noted_flutter/ios/Flutter/Generated.xcconfig
+apps/noted_flutter/ios/Flutter/ephemeral/
+
+# Generated archives & scratch output
+*.noted
+scratch/
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

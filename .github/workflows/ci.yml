@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  noted_core:
+    name: Pure Dart Core (Analyze, Tests & Exports)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Analyze & run core tests
+        working-directory: packages/noted_core
+        run: |
+          dart pub get --offline
+          dart analyze
+          dart run test/noted_core_test.dart
+          dart run test/canvas_session_test.dart
+          dart run test/library_repository_test.dart
+          dart run test/io_formats_test.dart
+          dart run test/editing_tools_test.dart
+          dart run bin/roundtrip_sample.dart --out /tmp/noted_ci_exports/sample.noted
+          dart run bin/export_sample.dart --out-dir /tmp/noted_ci_exports
+
+  flutter_android:
+    name: Flutter Android (Analyze & Debug APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Create runner, analyze & build debug APK
+        working-directory: apps/noted_flutter
+        run: |
+          flutter create --platforms=android .
+          flutter pub get
+          flutter analyze
+          flutter build apk --debug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: noted-android-debug-apk
+          path: apps/noted_flutter/build/app/outputs/flutter-apk/app-debug.apk
+
+  flutter_ios:
+    name: Flutter iOS (Analyze & Unsigned Build)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Create runner, analyze & build unsigned iOS
+        working-directory: apps/noted_flutter
+        run: |
+          flutter create --platforms=ios .
+          flutter pub get
+          flutter analyze
+          flutter build ios --no-codesign
