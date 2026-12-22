@@ -54,15 +54,13 @@ jobs:
             PRERELEASE_FLAG="--prerelease"
           fi
           {
-            printf '%s\n' "Early preview beta release of **Noted** (Milestones 1-5)."
+            printf '%s\n' "Preview beta release of **Noted**."
             printf '\n'
-            printf '%s\n' "- Pure Dart core (\`noted_core\`) verified on CI (36/36 tests + \`dart analyze\`)."
-            printf '%s\n' "- Android artifact is a **debug-signed preview APK** for testing on tablets/phones."
+            printf '%s\n' "- Pure Dart core (\`noted_core\`) verified on CI (\`dart analyze\` + all 5 test suites)."
+            printf '%s\n' "- Flutter app analyzed, widget-tested, and built as a **debug-signed Android preview APK**."
             printf '%s\n' "- Includes \`sample.noted\` (\`.noted\` v1.0.0 lossless archive sample)."
             printf '\n'
-            printf '%s\n' "### Known Beta Limitations"
-            printf '%s\n' "- Default library storage currently uses \`Directory.systemTemp\` until the OS app-documents path plugin is wired."
-            printf '%s\n' "- Compiled native Android (Kotlin) / iOS (Swift) stylus plugins, OS file picker, and native PDF page preview rendering are still planned."
+            printf '%s\n' "See \`CHANGELOG.md\` for full release notes and known beta limitations."
           } > dist/release-notes.md
           gh release create "$GITHUB_REF_NAME" \
             "dist/noted-${GITHUB_REF_NAME}-android-debug.apk" \

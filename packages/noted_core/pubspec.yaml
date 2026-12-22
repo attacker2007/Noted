@@ -1,6 +1,6 @@
 name: noted_core
 description: Pure Dart core models, stylus capability contracts, modular import/export interfaces, and .noted archive v1.0.0 codec.
-version: 0.1.0-beta.1
+version: 0.1.0-beta.2
 publish_to: none
 
 environment:

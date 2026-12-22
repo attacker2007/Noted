@@ -4,6 +4,7 @@ export 'src/archive/noted_archive_codec.dart';
 export 'src/archive/zip_codec.dart';
 export 'src/canvas/canvas_session.dart';
 export 'src/canvas/canvas_viewport.dart';
+export 'src/canvas/ink_display_color.dart';
 export 'src/canvas/stroke_geometry.dart';
 export 'src/canvas/stroke_width.dart';
 export 'src/io/image_codec.dart';

@@ -12,6 +12,9 @@ class NotedColors extends ThemeExtension<NotedColors> {
     required this.paperSurface,
     required this.paperBorder,
     required this.paperGuideLine,
+    required this.lightPaperSurface,
+    required this.lightPaperBorder,
+    required this.lightPaperGuideLine,
     required this.subtleDivider,
     required this.mutedText,
     required this.statusSupported,
@@ -28,6 +31,9 @@ class NotedColors extends ThemeExtension<NotedColors> {
   final Color paperSurface;
   final Color paperBorder;
   final Color paperGuideLine;
+  final Color lightPaperSurface;
+  final Color lightPaperBorder;
+  final Color lightPaperGuideLine;
   final Color subtleDivider;
   final Color mutedText;
   final Color statusSupported;
@@ -45,6 +51,9 @@ class NotedColors extends ThemeExtension<NotedColors> {
     Color? paperSurface,
     Color? paperBorder,
     Color? paperGuideLine,
+    Color? lightPaperSurface,
+    Color? lightPaperBorder,
+    Color? lightPaperGuideLine,
     Color? subtleDivider,
     Color? mutedText,
     Color? statusSupported,
@@ -61,6 +70,9 @@ class NotedColors extends ThemeExtension<NotedColors> {
       paperSurface: paperSurface ?? this.paperSurface,
       paperBorder: paperBorder ?? this.paperBorder,
       paperGuideLine: paperGuideLine ?? this.paperGuideLine,
+      lightPaperSurface: lightPaperSurface ?? this.lightPaperSurface,
+      lightPaperBorder: lightPaperBorder ?? this.lightPaperBorder,
+      lightPaperGuideLine: lightPaperGuideLine ?? this.lightPaperGuideLine,
       subtleDivider: subtleDivider ?? this.subtleDivider,
       mutedText: mutedText ?? this.mutedText,
       statusSupported: statusSupported ?? this.statusSupported,
@@ -84,6 +96,12 @@ class NotedColors extends ThemeExtension<NotedColors> {
       paperSurface: Color.lerp(paperSurface, other.paperSurface, t)!,
       paperBorder: Color.lerp(paperBorder, other.paperBorder, t)!,
       paperGuideLine: Color.lerp(paperGuideLine, other.paperGuideLine, t)!,
+      lightPaperSurface:
+          Color.lerp(lightPaperSurface, other.lightPaperSurface, t)!,
+      lightPaperBorder:
+          Color.lerp(lightPaperBorder, other.lightPaperBorder, t)!,
+      lightPaperGuideLine:
+          Color.lerp(lightPaperGuideLine, other.lightPaperGuideLine, t)!,
       subtleDivider: Color.lerp(subtleDivider, other.subtleDivider, t)!,
       mutedText: Color.lerp(mutedText, other.mutedText, t)!,
       statusSupported: Color.lerp(statusSupported, other.statusSupported, t)!,
@@ -142,6 +160,9 @@ class NotedTheme {
       paperSurface: Color(0xFFFFFFFF),
       paperBorder: Color(0xFFD0D5DD),
       paperGuideLine: Color(0xFFE3E8F0),
+      lightPaperSurface: Color(0xFFFFFFFF),
+      lightPaperBorder: Color(0xFFD0D5DD),
+      lightPaperGuideLine: Color(0xFFE3E8F0),
       subtleDivider: Color(0xFFE1E5EB),
       mutedText: Color(0xFF5D6675),
       statusSupported: Color(0xFF1A7F37),
@@ -163,9 +184,12 @@ class NotedTheme {
     const tokens = NotedColors(
       sidebarBackground: Color(0xFF181A1F),
       canvasBackdrop: Color(0xFF111317),
-      paperSurface: Color(0xFF20242B),
+      paperSurface: Color(0xFF1C1F26),
       paperBorder: Color(0xFF343A46),
-      paperGuideLine: Color(0xFF2C323D),
+      paperGuideLine: Color(0xFF2B313C),
+      lightPaperSurface: Color(0xFFFFFFFF),
+      lightPaperBorder: Color(0xFFD0D5DD),
+      lightPaperGuideLine: Color(0xFFE3E8F0),
       subtleDivider: Color(0xFF2A2F38),
       mutedText: Color(0xFF9DA7B7),
       statusSupported: Color(0xFF4ADE80),

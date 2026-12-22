@@ -267,6 +267,13 @@ class CanvasEditSession {
     _isDraggingSelection = false;
   }
 
+  /// Discards any in-progress uncommitted stroke draft (e.g., when a
+  /// long-press radial shortcut menu opens before pointer lift).
+  void cancelActiveDraft() {
+    _activeDraft = null;
+    _activeDraftPointerId = null;
+  }
+
   void replaceDocument(
     NoteDocument nextDocument, {
     bool clearHistory = true,

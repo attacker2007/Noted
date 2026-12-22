@@ -4,7 +4,7 @@ Noted is a free, open-source, offline-first handwriting notes app for Android an
 
 No cloud sync, accounts, subscriptions, analytics, or AI features are included.
 
-> **Current release**: **`v0.1.0-beta.1`** (early preview beta — Milestones 1–5). See [CHANGELOG.md](CHANGELOG.md) and the feature matrix below for what is verified locally versus what still requires Flutter SDK, native Kotlin/Swift plugins, and physical tablets.
+> **Current release**: **`v0.1.0-beta.2`** (preview beta — includes native file picker, Save-As export, auto-save, dark-mode smart ink, swipe page navigation, floating selection bar, long-press radial quick wheel, collapsible sidebar, and Settings sheet). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Repository Layout
 
@@ -118,7 +118,7 @@ This repository includes GitHub Actions workflows for CI ([.github/workflows/ci.
 cd f:\Noted
 git remote add origin https://github.com/<your-username>/<your-repo>.git
 git push -u origin main
-git push origin v0.1.0-beta.1
+git push origin v0.1.0-beta.2
 ```
 
 Pushing `v0.1.0-beta.1` automatically runs the `noted_core` checks, builds a debug-signed Android preview APK, attaches `sample.noted`, and creates a GitHub Pre-release.

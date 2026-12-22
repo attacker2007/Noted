@@ -19,6 +19,12 @@ Future<void> main() async {
         _testStylusActionConfigAndInvertedEraser,
     'erased and lasso-transformed note survives .noted save/reopen and PDF/PNG export':
         _testSaveReopenAndExportAfterEdits,
+    'adaptInkColorForDisplay makes dark ink crisp on dark paper without mutating light mode':
+        _testDarkModeInkAdaptation,
+    'detectHorizontalPageSwipe handles LTR, RTL, and diagonal drags':
+        _testHorizontalPageSwipeDetection,
+    'cancelActiveDraft discards uncommitted dot without touching undo history':
+        _testCancelActiveDraft,
   };
 
   var passed = 0;
@@ -489,6 +495,100 @@ Future<void> _testSaveReopenAndExportAfterEdits() async {
   _expect(latin1.decode(pdf.bytes).startsWith('%PDF-1.4\n'), 'PDF exported cleanly');
   final png = const PngNoteExporter(defaultScale: 1.0).exportPage(reopened.note, 0);
   _expect(ImageCodec.isPngBytes(png.bytes), 'PNG exported cleanly');
+}
+
+Future<void> _testDarkModeInkAdaptation() async {
+  // On light paper, ink stays unchanged.
+  _expect(
+    adaptInkColorForDisplay(
+          0xFF1F2937,
+          isDarkPaper: false,
+          toolKind: StrokeToolKind.pen,
+        ) ==
+        0xFF1F2937,
+    'light paper preserves graphite ink verbatim',
+  );
+
+  // On dark paper, black and graphite adapt to high-luminance off-white.
+  final blackAdapted = adaptInkColorForDisplay(
+    0xFF000000,
+    isDarkPaper: true,
+    toolKind: StrokeToolKind.pen,
+  );
+  final graphiteAdapted = adaptInkColorForDisplay(
+    0xFF1F2937,
+    isDarkPaper: true,
+    toolKind: StrokeToolKind.pen,
+  );
+  _expect(relativeLuminance(blackAdapted) > 0.8, 'black renders bright on dark paper');
+  _expect(relativeLuminance(graphiteAdapted) > 0.8, 'graphite renders bright on dark paper');
+
+  // Dark saturated ink lifts brightness while keeping hue distinct (blue > red).
+  final blueAdapted = adaptInkColorForDisplay(
+    0xFF2563EB,
+    isDarkPaper: true,
+    toolKind: StrokeToolKind.pen,
+  );
+  _expect(
+    relativeLuminance(blueAdapted) > relativeLuminance(0xFF2563EB),
+    'blue lifted on dark paper',
+  );
+}
+
+Future<void> _testHorizontalPageSwipeDetection() async {
+  _expect(
+    detectHorizontalPageSwipe(dx: -120, dy: 10, isRtl: false) ==
+        PageSwipeDirection.nextPage,
+    'LTR left swipe -> nextPage',
+  );
+  _expect(
+    detectHorizontalPageSwipe(dx: 120, dy: 10, isRtl: false) ==
+        PageSwipeDirection.previousPage,
+    'LTR right swipe -> previousPage',
+  );
+  _expect(
+    detectHorizontalPageSwipe(dx: 120, dy: 10, isRtl: true) ==
+        PageSwipeDirection.nextPage,
+    'RTL right swipe -> nextPage',
+  );
+  _expect(
+    detectHorizontalPageSwipe(dx: -120, dy: 10, isRtl: true) ==
+        PageSwipeDirection.previousPage,
+    'RTL left swipe -> previousPage',
+  );
+  _expect(
+    detectHorizontalPageSwipe(dx: -40, dy: 0, isRtl: false) ==
+        PageSwipeDirection.none,
+    'short drag ignored',
+  );
+  _expect(
+    detectHorizontalPageSwipe(dx: -100, dy: 90, isRtl: false) ==
+        PageSwipeDirection.none,
+    'diagonal drag ignored',
+  );
+}
+
+Future<void> _testCancelActiveDraft() async {
+  final session = CanvasEditSession(document: _createEmptyNote());
+  session.handlePointerSample(_sample(
+    id: 1,
+    tUs: 0,
+    x: 60,
+    y: 60,
+    phase: StylusPointerPhase.down,
+  ));
+  _expect(session.activeDraft != null, 'draft created on down');
+  session.cancelActiveDraft();
+  _expect(session.activeDraft == null, 'draft discarded by cancelActiveDraft');
+  session.handlePointerSample(_sample(
+    id: 1,
+    tUs: 500000,
+    x: 60,
+    y: 60,
+    phase: StylusPointerPhase.up,
+  ));
+  _expect(session.activePage.strokes.isEmpty, 'no stray dot committed');
+  _expect(!session.canUndo, 'undo stack untouched');
 }
 
 void _expect(bool condition, String message) {

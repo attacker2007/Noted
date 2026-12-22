@@ -8,21 +8,23 @@ import 'package:noted_flutter/state/workspace_controller.dart';
 import 'package:noted_flutter/stylus/flutter_pointer_stylus_adapter.dart';
 import 'package:noted_flutter/theme/noted_theme.dart';
 import 'package:noted_flutter/ui/interactive_note_canvas.dart';
+import 'package:noted_flutter/ui/settings_sheet.dart';
+import 'package:noted_flutter/ui/text_prompt_dialog.dart';
 
-/// Main note canvas pane with interactive handwriting controls, undo/redo,
-/// pan/zoom navigation, page actions, `.noted` archive save/reopen, tag edit
-/// shortcut, and collapsible honest stylus probe.
+/// Main note canvas pane with streamlined top bar (sidebar toggle, Stylus-only
+/// quick toggle, Save-As export menu, Tags, Settings), clean drawing toolbar,
+/// dismissible status banner, and optional stylus diagnostics panel.
 class NoteCanvasPane extends StatefulWidget {
   const NoteCanvasPane({
     super.key,
     required this.controller,
     required this.stylusAdapter,
-    required this.showDrawerButton,
+    required this.isTabletLayout,
   });
 
   final WorkspaceController controller;
   final FlutterPointerStylusAdapter stylusAdapter;
-  final bool showDrawerButton;
+  final bool isTabletLayout;
 
   @override
   State<NoteCanvasPane> createState() => _NoteCanvasPaneState();
@@ -48,38 +50,31 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
     NoteDocument note,
     AppLocalizations l10n,
   ) async {
-    final fieldController = TextEditingController(text: note.tags.join(', '));
-    try {
-      final raw = await showDialog<String>(
-        context: context,
-        builder: (BuildContext dialogContext) {
-          return AlertDialog(
-            title: Text(l10n.dialogEditTagsTitle),
-            content: TextField(
-              controller: fieldController,
-              autofocus: true,
-              decoration: InputDecoration(labelText: l10n.dialogTagsHint),
-            ),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text(l10n.dialogCancel),
-              ),
-              FilledButton(
-                onPressed: () =>
-                    Navigator.of(dialogContext).pop(fieldController.text),
-                child: Text(l10n.dialogSave),
-              ),
-            ],
-          );
-        },
-      );
-      if (raw != null) {
-        await widget.controller.setNoteTags(note.id, raw.split(','));
-      }
-    } finally {
-      fieldController.dispose();
+    final raw = await showTextPromptDialog(
+      context: context,
+      title: l10n.dialogEditTagsTitle,
+      label: l10n.dialogTagsHint,
+      initialValue: note.tags.join(', '),
+      confirmLabel: l10n.dialogSave,
+      cancelLabel: l10n.dialogCancel,
+    );
+    if (raw != null) {
+      await widget.controller.setNoteTags(note.id, raw.split(','));
     }
+  }
+
+  bool _computeIsDarkPaper(BuildContext context, CanvasEditSession? session) {
+    final isAppDark = Theme.of(context).brightness == Brightness.dark;
+    if (!isAppDark) return false;
+    if (widget.controller.canvasPaperMode == CanvasPaperMode.alwaysWhitePaper) {
+      return false;
+    }
+    final isAssetPage =
+        session?.activePage.background.type == PageBackgroundType.asset;
+    if (isAssetPage && widget.controller.keepAssetsOnWhitePaper) {
+      return false;
+    }
+    return true;
   }
 
   @override
@@ -87,21 +82,27 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
     final l10n = AppLocalizations.of(context);
     final colors = context.notedColors;
     final theme = Theme.of(context);
-    final session = widget.controller.activeSession;
-    final activeNote = widget.controller.selectedNote;
+    final controller = widget.controller;
+    final session = controller.activeSession;
+    final activeNote = controller.selectedNote;
 
-    final activeAsset = widget.controller.activePageAssetRef;
+    final activeAsset = controller.activePageAssetRef;
     final hasPdfBackground = activeAsset?.mimeType == 'application/pdf';
+    final isDarkPaper = _computeIsDarkPaper(context, session);
+    final showSidebarButton =
+        !widget.isTabletLayout || !controller.isSidebarOpen;
 
     return Scaffold(
       backgroundColor: colors.canvasBackdrop,
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        leading: widget.showDrawerButton
+        leading: showSidebarButton
             ? IconButton(
                 tooltip: l10n.openSidebarTooltip,
                 icon: const Icon(Icons.menu_rounded),
-                onPressed: () => Scaffold.of(context).openDrawer(),
+                onPressed: widget.isTabletLayout
+                    ? controller.toggleSidebar
+                    : () => Scaffold.of(context).openDrawer(),
               )
             : null,
         title: Row(
@@ -113,25 +114,29 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (session != null && session.isDirty) ...<Widget>[
+            if (session != null) ...<Widget>[
               const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.secondaryContainer,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  l10n.unsavedChangesBadge,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSecondaryContainer,
-                  ),
-                ),
+              _SaveStateBadge(
+                isSaving: controller.isSaving,
+                isDirty: session.isDirty,
+                l10n: l10n,
               ),
             ],
           ],
         ),
         actions: <Widget>[
+          if (session != null)
+            IconButton(
+              tooltip: l10n.stylusOnlyDrawTooltip,
+              isSelected: session.stylusOnlyDraw,
+              onPressed: () =>
+                  controller.setStylusOnlyDraw(!session.stylusOnlyDraw),
+              icon: const Icon(Icons.stylus_note_outlined),
+              selectedIcon: Icon(
+                Icons.stylus_note_rounded,
+                color: theme.colorScheme.primary,
+              ),
+            ),
           if (activeNote != null)
             IconButton(
               tooltip: l10n.actionEditTags,
@@ -139,26 +144,58 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
                   unawaited(_editActiveNoteTags(context, activeNote, l10n)),
               icon: const Icon(Icons.label_outline_rounded),
             ),
-          if (session != null) ...<Widget>[
-            IconButton(
-              tooltip: l10n.saveArchiveButton,
-              onPressed: () =>
-                  unawaited(widget.controller.saveActiveNoteToArchive()),
-              icon: const Icon(Icons.save_outlined),
+          if (session != null)
+            PopupMenuButton<_ExportAction>(
+              tooltip: l10n.exportMenuTooltip,
+              icon: const Icon(Icons.ios_share_rounded),
+              onSelected: (_ExportAction action) {
+                switch (action) {
+                  case _ExportAction.pdf:
+                    unawaited(controller.exportActiveNoteToPdf());
+                  case _ExportAction.png:
+                    unawaited(controller.exportActivePageToPng());
+                  case _ExportAction.noted:
+                    unawaited(controller.exportActiveNoteToArchive());
+                  case _ExportAction.saveLocal:
+                    unawaited(controller.saveActiveNoteToArchive());
+                  case _ExportAction.reopenLocal:
+                    unawaited(controller.reopenActiveNoteFromArchive());
+                }
+              },
+              itemBuilder: (BuildContext _) => <PopupMenuEntry<_ExportAction>>[
+                PopupMenuItem<_ExportAction>(
+                  value: _ExportAction.pdf,
+                  child: Text(l10n.toolExportPdf),
+                ),
+                PopupMenuItem<_ExportAction>(
+                  value: _ExportAction.png,
+                  child: Text(l10n.toolExportPng),
+                ),
+                PopupMenuItem<_ExportAction>(
+                  value: _ExportAction.noted,
+                  child: Text(l10n.exportBackupNoted),
+                ),
+                const PopupMenuDivider(),
+                PopupMenuItem<_ExportAction>(
+                  value: _ExportAction.saveLocal,
+                  child: Text(l10n.saveArchiveButton),
+                ),
+                PopupMenuItem<_ExportAction>(
+                  value: _ExportAction.reopenLocal,
+                  child: Text(l10n.reopenArchiveButton),
+                ),
+              ],
             ),
-            IconButton(
-              tooltip: l10n.reopenArchiveButton,
-              onPressed: () =>
-                  unawaited(widget.controller.reopenActiveNoteFromArchive()),
-              icon: const Icon(Icons.folder_open_outlined),
-            ),
-          ],
           IconButton(
-            tooltip: l10n.stylusProbeTitle,
-            isSelected: widget.controller.showStylusProbe,
-            onPressed: widget.controller.toggleStylusProbe,
-            icon: const Icon(Icons.tune_outlined),
-            selectedIcon: const Icon(Icons.tune_rounded),
+            tooltip: l10n.settingsTooltip,
+            onPressed: () => unawaited(
+              showNotedSettingsSheet(
+                context: context,
+                controller: controller,
+                capabilities: widget.stylusAdapter.capabilities,
+              ),
+            ),
+            icon: const Icon(Icons.settings_outlined),
           ),
         ],
       ),
@@ -166,8 +203,9 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
         children: <Widget>[
           if (session != null) ...<Widget>[
             _CanvasToolbar(
-              controller: widget.controller,
+              controller: controller,
               session: session,
+              isDarkPaper: isDarkPaper,
               l10n: l10n,
               colors: colors,
             ),
@@ -218,11 +256,12 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
                 ],
               ),
             ),
-          if (widget.controller.statusBanner != null)
+          if (controller.statusBanner != null)
             _StatusBanner(
-              data: widget.controller.statusBanner!,
+              data: controller.statusBanner!,
               l10n: l10n,
               colors: colors,
+              onDismiss: controller.dismissStatusBanner,
             ),
           Expanded(
             child: session == null
@@ -238,7 +277,13 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
                       ),
                     ),
                   )
-                : _buildCanvasArea(context, session, l10n, colors),
+                : _buildCanvasArea(
+                    context,
+                    session,
+                    isDarkPaper,
+                    l10n,
+                    colors,
+                  ),
           ),
         ],
       ),
@@ -248,6 +293,7 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
   Widget _buildCanvasArea(
     BuildContext context,
     CanvasEditSession session,
+    bool isDarkPaper,
     AppLocalizations l10n,
     NotedColors colors,
   ) {
@@ -258,6 +304,8 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
         final canvasWidget = InteractiveNoteCanvas(
           session: session,
           stylusAdapter: widget.stylusAdapter,
+          isDarkPaper: isDarkPaper,
+          longPressWheelEnabled: widget.controller.longPressWheelEnabled,
           onSessionChanged: widget.controller.handleActiveSessionChanged,
           onSampleObserved: _onSampleObserved,
           onAddPage: () => unawaited(widget.controller.addPageToActiveNote()),
@@ -266,6 +314,15 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
               unawaited(widget.controller.moveActivePageEarlier()),
           onMovePageLater: () =>
               unawaited(widget.controller.moveActivePageLater()),
+          onImportFile: () =>
+              unawaited(widget.controller.importFileViaPicker()),
+          onSelectColor: widget.controller.setActiveColor,
+          onSelectTool: widget.controller.setToolMode,
+          onRecolorSelection: widget.controller.recolorSelection,
+          onScaleSelection: widget.controller.scaleSelection,
+          onDuplicateSelection: widget.controller.duplicateSelection,
+          onDeleteSelection: widget.controller.deleteSelection,
+          onClearSelection: widget.controller.clearSelection,
           onStylusAction: (StylusActionEvent event) =>
               widget.controller.handleStylusActionEvent(
                 event,
@@ -281,7 +338,6 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
         }
 
         final probe = _StylusProbePanel(
-          controller: widget.controller,
           capabilities: widget.stylusAdapter.capabilities,
           lastSample: _lastSample,
           l10n: l10n,
@@ -293,7 +349,7 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
             children: <Widget>[
               Expanded(child: canvasWidget),
               VerticalDivider(width: 1, color: colors.subtleDivider),
-              SizedBox(width: 290, child: probe),
+              SizedBox(width: 280, child: probe),
             ],
           );
         }
@@ -310,16 +366,68 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
   }
 }
 
+enum _ExportAction { pdf, png, noted, saveLocal, reopenLocal }
+
+class _SaveStateBadge extends StatelessWidget {
+  const _SaveStateBadge({
+    required this.isSaving,
+    required this.isDirty,
+    required this.l10n,
+  });
+
+  final bool isSaving;
+  final bool isDirty;
+  final AppLocalizations l10n;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.notedColors;
+
+    final String text;
+    final Color bg;
+    final Color fg;
+
+    if (isSaving) {
+      text = l10n.savingBadge;
+      bg = theme.colorScheme.secondaryContainer;
+      fg = theme.colorScheme.onSecondaryContainer;
+    } else if (isDirty) {
+      text = l10n.unsavedChangesBadge;
+      bg = theme.colorScheme.tertiaryContainer;
+      fg = theme.colorScheme.onTertiaryContainer;
+    } else {
+      text = l10n.savedBadge;
+      bg = colors.statusSuccessSurface;
+      fg = colors.statusSuccessForeground;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        text,
+        style: theme.textTheme.labelSmall?.copyWith(color: fg),
+      ),
+    );
+  }
+}
+
 class _CanvasToolbar extends StatelessWidget {
   const _CanvasToolbar({
     required this.controller,
     required this.session,
+    required this.isDarkPaper,
     required this.l10n,
     required this.colors,
   });
 
   final WorkspaceController controller;
   final CanvasEditSession session;
+  final bool isDarkPaper;
   final AppLocalizations l10n;
   final NotedColors colors;
 
@@ -333,6 +441,8 @@ class _CanvasToolbar extends StatelessWidget {
     final widths = isHighlighter
         ? NotedInkPalette.highlighterWidthsPt
         : NotedInkPalette.penWidthsPt;
+    final toolKind =
+        isHighlighter ? StrokeToolKind.highlighter : StrokeToolKind.pen;
     final activeConfig = session.activeToolConfig;
 
     return Container(
@@ -383,7 +493,7 @@ class _CanvasToolbar extends StatelessWidget {
               height: 24,
               child: VerticalDivider(width: 1, color: colors.subtleDivider),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             IconButton(
               visualDensity: VisualDensity.compact,
               tooltip: l10n.toolUndo,
@@ -396,19 +506,9 @@ class _CanvasToolbar extends StatelessWidget {
               onPressed: session.canRedo ? controller.redo : null,
               icon: const Icon(Icons.redo_rounded, size: 20),
             ),
-            const SizedBox(width: 8),
-            Tooltip(
-              message: l10n.stylusOnlyDrawTooltip,
-              child: FilterChip(
-                label: Text(l10n.stylusOnlyDrawLabel),
-                selected: session.stylusOnlyDraw,
-                onSelected: controller.setStylusOnlyDraw,
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
             if (session.toolMode == CanvasToolMode.pen ||
                 session.toolMode == CanvasToolMode.highlighter) ...<Widget>[
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               for (final colorArgb in palette)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(end: 6),
@@ -421,7 +521,13 @@ class _CanvasToolbar extends StatelessWidget {
                         width: 24,
                         height: 24,
                         decoration: BoxDecoration(
-                          color: Color(colorArgb),
+                          color: Color(
+                            adaptInkColorForDisplay(
+                              colorArgb,
+                              isDarkPaper: isDarkPaper,
+                              toolKind: toolKind,
+                            ),
+                          ),
                           shape: BoxShape.circle,
                           border: Border.all(
                             color: activeConfig.colorArgb == colorArgb
@@ -434,7 +540,7 @@ class _CanvasToolbar extends StatelessWidget {
                     ),
                   ),
                 ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               for (final w in widths)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(end: 6),
@@ -446,7 +552,7 @@ class _CanvasToolbar extends StatelessWidget {
                   ),
                 ),
             ] else if (session.toolMode == CanvasToolMode.eraser) ...<Widget>[
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               ChoiceChip(
                 label: Text(l10n.eraserWholeStroke),
                 selected: session.eraserMode == EraserMode.wholeStroke,
@@ -472,103 +578,7 @@ class _CanvasToolbar extends StatelessWidget {
                     visualDensity: VisualDensity.compact,
                   ),
                 ),
-            ] else if (session.toolMode == CanvasToolMode.lasso &&
-                session.hasSelection) ...<Widget>[
-              const SizedBox(width: 10),
-              Text(
-                l10n.selectionCountLabel(session.selectedStrokeIds.length),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: colors.selectionAccent,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 8),
-              for (final colorArgb in NotedInkPalette.penColors)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 4),
-                  child: InkWell(
-                    onTap: () => controller.recolorSelection(colorArgb),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      width: 20,
-                      height: 20,
-                      decoration: BoxDecoration(
-                        color: Color(colorArgb),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: colors.paperBorder),
-                      ),
-                    ),
-                  ),
-                ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: l10n.selectionScaleDownTooltip,
-                onPressed: () => controller.scaleSelection(0.85),
-                icon: const Icon(Icons.zoom_out_map_rounded, size: 18),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: l10n.selectionScaleUpTooltip,
-                onPressed: () => controller.scaleSelection(1.15),
-                icon: const Icon(Icons.open_in_full_rounded, size: 18),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: l10n.selectionDuplicateTooltip,
-                onPressed: controller.duplicateSelection,
-                icon: const Icon(Icons.content_copy_outlined, size: 18),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: l10n.selectionDeleteTooltip,
-                onPressed: controller.deleteSelection,
-                icon: const Icon(Icons.delete_outline_rounded, size: 18),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: l10n.selectionClearTooltip,
-                onPressed: controller.clearSelection,
-                icon: const Icon(Icons.close_rounded, size: 18),
-              ),
             ],
-            const SizedBox(width: 8),
-            SizedBox(
-              height: 24,
-              child: VerticalDivider(width: 1, color: colors.subtleDivider),
-            ),
-            const SizedBox(width: 8),
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: 6),
-              child: Tooltip(
-                message: l10n.toolExportPdfTooltip,
-                child: OutlinedButton.icon(
-                  onPressed: () =>
-                      unawaited(controller.exportActiveNoteToPdf()),
-                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                  label: Text(l10n.toolExportPdf),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                  ),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: 6),
-              child: Tooltip(
-                message: l10n.toolExportPngTooltip,
-                child: OutlinedButton.icon(
-                  onPressed: () =>
-                      unawaited(controller.exportActivePageToPng()),
-                  icon: const Icon(Icons.image_outlined, size: 16),
-                  label: Text(l10n.toolExportPng),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                  ),
-                ),
-              ),
-            ),
           ],
         ),
       ),
@@ -619,11 +629,13 @@ class _StatusBanner extends StatelessWidget {
     required this.data,
     required this.l10n,
     required this.colors,
+    required this.onDismiss,
   });
 
   final StatusBannerData data;
   final AppLocalizations l10n;
   final NotedColors colors;
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -668,7 +680,7 @@ class _StatusBanner extends StatelessWidget {
     return Container(
       width: double.infinity,
       color: bg,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 4, 6),
       child: Row(
         children: <Widget>[
           Icon(
@@ -685,6 +697,12 @@ class _StatusBanner extends StatelessWidget {
               style: theme.textTheme.bodySmall?.copyWith(color: fg),
             ),
           ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: l10n.dismissTooltip,
+            onPressed: onDismiss,
+            icon: Icon(Icons.close_rounded, size: 16, color: fg),
+          ),
         ],
       ),
     );
@@ -693,14 +711,12 @@ class _StatusBanner extends StatelessWidget {
 
 class _StylusProbePanel extends StatelessWidget {
   const _StylusProbePanel({
-    required this.controller,
     required this.capabilities,
     required this.lastSample,
     required this.l10n,
     required this.colors,
   });
 
-  final WorkspaceController controller;
   final StylusCapabilities capabilities;
   final StylusPointerSample? lastSample;
   final AppLocalizations l10n;
@@ -824,35 +840,6 @@ class _StylusProbePanel extends StatelessWidget {
           Divider(height: 1, color: colors.subtleDivider),
           const SizedBox(height: 12),
           Text(
-            l10n.penButtonsSectionTitle,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: colors.mutedText,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            l10n.penButtonsFallbackNote,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.mutedText,
-            ),
-          ),
-          const SizedBox(height: 8),
-          for (final button in StylusButton.values)
-            _PenButtonBindingRow(
-              button: button,
-              selectedAction:
-                  controller.stylusActionConfig.bindings[button] ??
-                      StylusAction.none,
-              status: capabilities.buttonStatus(button),
-              l10n: l10n,
-              colors: colors,
-              onChanged: (StylusAction action) =>
-                  controller.setStylusButtonAction(button, action),
-            ),
-          const SizedBox(height: 16),
-          Divider(height: 1, color: colors.subtleDivider),
-          const SizedBox(height: 12),
-          Text(
             l10n.limitationsSectionTitle,
             style: theme.textTheme.labelMedium?.copyWith(
               color: colors.mutedText,
@@ -869,79 +856,6 @@ class _StylusProbePanel extends StatelessWidget {
                 ),
               ),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PenButtonBindingRow extends StatelessWidget {
-  const _PenButtonBindingRow({
-    required this.button,
-    required this.selectedAction,
-    required this.status,
-    required this.l10n,
-    required this.colors,
-    required this.onChanged,
-  });
-
-  final StylusButton button;
-  final StylusAction selectedAction;
-  final StylusCapabilityStatus status;
-  final AppLocalizations l10n;
-  final NotedColors colors;
-  final ValueChanged<StylusAction> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final statusColor = switch (status) {
-      StylusCapabilityStatus.supported => colors.statusSupported,
-      StylusCapabilityStatus.unsupported => colors.statusUnsupported,
-      StylusCapabilityStatus.unknown => colors.statusUnknown,
-    };
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  l10n.stylusButtonLabel(button),
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-              Text(
-                l10n.capabilityStatusLabel(status),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: statusColor,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          DropdownButton<StylusAction>(
-            isExpanded: true,
-            isDense: true,
-            value: selectedAction,
-            onChanged: (StylusAction? next) {
-              if (next != null) onChanged(next);
-            },
-            items: <DropdownMenuItem<StylusAction>>[
-              for (final action in StylusAction.values)
-                DropdownMenuItem<StylusAction>(
-                  value: action,
-                  child: Text(
-                    l10n.stylusActionLabel(action),
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ),
-            ],
-          ),
         ],
       ),
     );

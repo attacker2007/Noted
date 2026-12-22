@@ -3,6 +3,25 @@
 All notable changes to Noted are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.0-beta.2] - 2026-12-22
+
+UX polish, crash fixes, native file picker, auto-save, and Nebo-style dark-mode ink.
+
+### Fixed
+- **Crash when editing tags or canceling import**: replaced inline `TextEditingController` disposal in `finally` blocks with a dedicated `TextPromptDialog` `StatefulWidget` that disposes its controller inside `State.dispose()`.
+- **Black/dark ink invisible in Dark Mode**: added pure-Dart `adaptInkColorForDisplay` so dark ink renders crisp light/white on dark paper without altering stored `.noted` or exported PDF/PNG colors.
+- **Persistent storage path**: wired `path_provider` (`getApplicationDocumentsDirectory()/noted_library`) with automatic fallback to `Directory.systemTemp` for tests.
+
+### Added
+- **Native OS file manager import & Save-As export** (`file_picker: ^13.0.0`): pick `.pdf`, `.png`, `.jpg`, `.jpeg`, and `.noted` via the system file picker, and choose where to save exported PDF, PNG, and `.noted` files (cancel exits cleanly).
+- **Collapsible, cleaner left panel**: hide/show the tablet sidebar (`menu_open`/`menu`) with note count badges, Import & Settings buttons, and cleaner spacing.
+- **Dedicated Settings bottom sheet**: quick access to Stylus-only drawing, Auto-save, Long-press quick wheel, Inverted stylus eraser, Dark-mode paper preference (`Follow theme` vs `White paper`), `Keep PDFs & images on white paper`, Theme, Language (`en`/`ar`), Pen Button Actions, and Stylus Diagnostics.
+- **Quick Stylus-only toggle** directly in the canvas top bar.
+- **Swipe to switch pages**: horizontal swipe in Navigate mode, finger swipe when Stylus-only is on, two-finger horizontal swipe near fit-page zoom, and swiping the page indicator pill (RTL-aware).
+- **Floating selection action pill**: appears directly beside lassoed ink with Recolor swatches, Scale `-`/`+`, Duplicate, Delete, and Clear.
+- **Long-press radial quick wheel**: hold still (`450ms`) on the canvas to open a circular shortcut wheel for colors, Pen, Eraser, Import, and Add Page (toggleable in Settings).
+- **Debounced Auto-save** (`1.2s`, default on) with automatic flush on note/notebook switch and subtle `Saving…` / `Saved` / `Unsaved` pill.
+
 ## [0.1.0-beta.1] - 2026-12-22
 
 First open-source preview beta release (Milestones 1–5).

@@ -8,8 +8,8 @@ import 'package:noted_flutter/ui/notebook_sidebar.dart';
 
 /// Tablet-first, phone-responsive shell.
 ///
-/// Uses a persistent sidebar on widths >= `720.0` logical pixels and collapses
-/// the notebook list into a [Drawer] on narrow phone screens.
+/// Uses a collapsible persistent sidebar on widths >= `720.0` logical pixels
+/// and collapses the notebook list into a [Drawer] on narrow phone screens.
 class AppShell extends StatelessWidget {
   const AppShell({
     super.key,
@@ -33,16 +33,22 @@ class AppShell extends StatelessWidget {
         if (isTablet) {
           return Row(
             children: <Widget>[
-              SizedBox(
-                width: 280,
-                child: NotebookSidebar(controller: controller),
-              ),
-              VerticalDivider(width: 1, color: colors.subtleDivider),
+              if (controller.isSidebarOpen) ...<Widget>[
+                SizedBox(
+                  width: 272,
+                  child: NotebookSidebar(
+                    controller: controller,
+                    capabilities: stylusAdapter.capabilities,
+                    onCloseSidebar: controller.toggleSidebar,
+                  ),
+                ),
+                VerticalDivider(width: 1, color: colors.subtleDivider),
+              ],
               Expanded(
                 child: NoteCanvasPane(
                   controller: controller,
                   stylusAdapter: stylusAdapter,
-                  showDrawerButton: false,
+                  isTabletLayout: true,
                 ),
               ),
             ],
@@ -55,7 +61,9 @@ class AppShell extends StatelessWidget {
               builder: (BuildContext drawerContext) {
                 return NotebookSidebar(
                   controller: controller,
+                  capabilities: stylusAdapter.capabilities,
                   onNoteSelected: () => Navigator.of(drawerContext).pop(),
+                  onCloseSidebar: () => Navigator.of(drawerContext).pop(),
                 );
               },
             ),
@@ -63,7 +71,7 @@ class AppShell extends StatelessWidget {
           body: NoteCanvasPane(
             controller: controller,
             stylusAdapter: stylusAdapter,
-            showDrawerButton: true,
+            isTabletLayout: false,
           ),
         );
       },

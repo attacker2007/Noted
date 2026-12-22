@@ -6,14 +6,16 @@ import 'package:noted_core/noted_core.dart';
 import 'package:noted_flutter/theme/noted_theme.dart';
 
 /// Renders a single [NotePage] background guide (or decoded imported image),
-/// committed highlighter and pen strokes, and the optional in-progress
-/// [ActiveStrokeDraft].
+/// committed highlighter and pen strokes (with optional Nebo-style dark-mode
+/// ink adaptation), the optional in-progress [ActiveStrokeDraft], and
+/// selection/lasso/eraser overlays.
 class InkCanvasPainter extends CustomPainter {
   const InkCanvasPainter({
     required this.page,
     required this.activeDraft,
     required this.viewport,
     required this.colors,
+    required this.isDarkPaper,
     this.backgroundImage,
     this.selectedStrokeIds = const <String>{},
     this.selectionBounds,
@@ -26,6 +28,7 @@ class InkCanvasPainter extends CustomPainter {
   final ActiveStrokeDraft? activeDraft;
   final CanvasViewport viewport;
   final NotedColors colors;
+  final bool isDarkPaper;
   final ui.Image? backgroundImage;
   final Set<String> selectedStrokeIds;
   final SelectionBounds? selectionBounds;
@@ -40,9 +43,16 @@ class InkCanvasPainter extends CustomPainter {
     canvas.scale(viewport.scale, viewport.scale);
 
     final pageRect = Rect.fromLTWH(0, 0, page.widthPt, page.heightPt);
-    final paperFill = Paint()..color = colors.paperSurface;
+    final paperColor =
+        isDarkPaper ? colors.paperSurface : colors.lightPaperSurface;
+    final borderColor =
+        isDarkPaper ? colors.paperBorder : colors.lightPaperBorder;
+    final guideColor =
+        isDarkPaper ? colors.paperGuideLine : colors.lightPaperGuideLine;
+
+    final paperFill = Paint()..color = paperColor;
     final paperBorder = Paint()
-      ..color = colors.paperBorder
+      ..color = borderColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0 / viewport.scale;
 
@@ -64,7 +74,7 @@ class InkCanvasPainter extends CustomPainter {
         Paint()..filterQuality = FilterQuality.medium,
       );
     } else {
-      _paintPageGuides(canvas, pageRect);
+      _paintPageGuides(canvas, pageRect, guideColor);
     }
 
     final allStrokes = <Stroke>[
@@ -93,9 +103,9 @@ class InkCanvasPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _paintPageGuides(Canvas canvas, Rect pageRect) {
+  void _paintPageGuides(Canvas canvas, Rect pageRect, Color guideColor) {
     final guidePaint = Paint()
-      ..color = colors.paperGuideLine
+      ..color = guideColor
       ..strokeWidth = 0.8;
 
     switch (page.background.type) {
@@ -126,7 +136,7 @@ class InkCanvasPainter extends CustomPainter {
 
       case PageBackgroundType.dot:
         const step = 24.0;
-        final dotPaint = Paint()..color = colors.paperGuideLine;
+        final dotPaint = Paint()..color = guideColor;
         for (var y = step; y < pageRect.height; y += step) {
           for (var x = step; x < pageRect.width; x += step) {
             canvas.drawCircle(Offset(x, y), 1.1, dotPaint);
@@ -140,7 +150,12 @@ class InkCanvasPainter extends CustomPainter {
     final points = stroke.points;
     if (points.isEmpty) return;
 
-    final baseColor = Color(stroke.tool.colorArgb);
+    final displayArgb = adaptInkColorForDisplay(
+      stroke.tool.colorArgb,
+      isDarkPaper: isDarkPaper,
+      toolKind: stroke.tool.kind,
+    );
+    final baseColor = Color(displayArgb);
     final strokeColor = baseColor.withValues(alpha: stroke.tool.opacity);
 
     if (points.length == 1) {
@@ -259,6 +274,7 @@ class InkCanvasPainter extends CustomPainter {
         oldDelegate.activeDraft != activeDraft ||
         oldDelegate.viewport != viewport ||
         oldDelegate.colors != colors ||
+        oldDelegate.isDarkPaper != isDarkPaper ||
         oldDelegate.backgroundImage != backgroundImage ||
         oldDelegate.selectedStrokeIds != selectedStrokeIds ||
         oldDelegate.selectionBounds != selectionBounds ||

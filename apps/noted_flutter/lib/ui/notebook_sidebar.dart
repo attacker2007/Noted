@@ -6,18 +6,25 @@ import 'package:noted_core/noted_core.dart';
 import 'package:noted_flutter/l10n/app_localizations.dart';
 import 'package:noted_flutter/state/workspace_controller.dart';
 import 'package:noted_flutter/theme/noted_theme.dart';
+import 'package:noted_flutter/ui/settings_sheet.dart';
+import 'package:noted_flutter/ui/text_prompt_dialog.dart';
 
-/// Persistent tablet sidebar / phone drawer with local search, tag filters,
-/// notebook & note organization menus, and Trash/Restore view.
+/// Clean, collapsible notebook sidebar / phone drawer with native file-manager
+/// import, settings shortcut, search, tag filters, organization menus, and
+/// Trash/Restore view.
 class NotebookSidebar extends StatefulWidget {
   const NotebookSidebar({
     super.key,
     required this.controller,
+    required this.capabilities,
     this.onNoteSelected,
+    this.onCloseSidebar,
   });
 
   final WorkspaceController controller;
+  final StylusCapabilities capabilities;
   final VoidCallback? onNoteSelected;
+  final VoidCallback? onCloseSidebar;
 
   @override
   State<NotebookSidebar> createState() => _NotebookSidebarState();
@@ -64,48 +71,47 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 8),
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 6, 8),
               child: Row(
                 children: <Widget>[
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          l10n.appTitle,
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          l10n.milestoneBadge,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colors.mutedText,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      l10n.appTitle,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   IconButton(
+                    visualDensity: VisualDensity.compact,
                     tooltip: l10n.actionImportFile,
                     onPressed: controller.selectedNotebook == null
                         ? null
-                        : () => unawaited(
-                              _promptImportFile(context, l10n, controller),
-                            ),
-                    icon: const Icon(Icons.file_upload_outlined),
+                        : () {
+                            unawaited(controller.importFileViaPicker());
+                            widget.onNoteSelected?.call();
+                          },
+                    icon: const Icon(Icons.file_upload_outlined, size: 20),
                   ),
                   IconButton(
-                    tooltip: l10n.toggleThemeTooltip,
-                    onPressed: controller.cycleThemeMode,
-                    icon: Icon(_themeIcon(controller.themeMode)),
+                    visualDensity: VisualDensity.compact,
+                    tooltip: l10n.settingsTooltip,
+                    onPressed: () => unawaited(
+                      showNotedSettingsSheet(
+                        context: context,
+                        controller: controller,
+                        capabilities: widget.capabilities,
+                      ),
+                    ),
+                    icon: const Icon(Icons.settings_outlined, size: 20),
                   ),
-                  IconButton(
-                    tooltip: l10n.toggleLocaleTooltip,
-                    onPressed: controller.toggleLocale,
-                    icon: const Icon(Icons.translate_rounded),
-                  ),
+                  if (widget.onCloseSidebar != null)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: l10n.closeSidebarTooltip,
+                      onPressed: widget.onCloseSidebar,
+                      icon: const Icon(Icons.menu_open_rounded, size: 20),
+                    ),
                 ],
               ),
             ),
@@ -186,12 +192,14 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
         return Column(
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
               child: TextField(
                 controller: _searchController,
                 onChanged: controller.setSearchQuery,
                 decoration: InputDecoration(
                   isDense: true,
+                  filled: true,
+                  fillColor: colors.canvasBackdrop,
                   hintText: l10n.searchPlaceholder,
                   prefixIcon: const Icon(Icons.search_rounded, size: 18),
                   suffixIcon: controller.searchQuery.isNotEmpty
@@ -205,11 +213,12 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
                         )
                       : null,
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(20),
+                    borderSide: BorderSide.none,
                   ),
                   contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
+                    horizontal: 12,
+                    vertical: 9,
                   ),
                 ),
               ),
@@ -247,7 +256,7 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
               ),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 children: <Widget>[
                   _SectionHeader(
                     title: l10n.notebooksHeader,
@@ -263,7 +272,7 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
                   if (notebooks.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
+                        horizontal: 10,
                         vertical: 8,
                       ),
                       child: Text(
@@ -281,33 +290,30 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
                         i,
                         notebooks.length,
                         l10n,
+                        colors,
                         theme,
                       ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 2),
                   ListTile(
                     dense: true,
-                    leading: const Icon(Icons.delete_outline_rounded, size: 20),
+                    leading: const Icon(Icons.delete_outline_rounded, size: 19),
                     title: Text(l10n.trashLabel),
                     trailing: trashed.isNotEmpty
-                        ? Text(
-                            '${trashed.length}',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colors.mutedText,
-                            ),
-                          )
+                        ? _CountBadge(count: trashed.length)
                         : null,
                     selected: controller.showTrashView,
                     selectedTileColor: theme.colorScheme.secondaryContainer,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    contentPadding:
+                        const EdgeInsetsDirectional.fromSTEB(10, 0, 10, 0),
                     onTap: () =>
                         controller.setShowTrashView(!controller.showTrashView),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Divider(height: 1, color: colors.subtleDivider),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   if (controller.showTrashView)
                     _buildTrashSection(context, trashed, l10n, colors, theme)
                   else
@@ -326,6 +332,7 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
     int index,
     int totalCount,
     AppLocalizations l10n,
+    NotedColors colors,
     ThemeData theme,
   ) {
     final controller = widget.controller;
@@ -333,46 +340,66 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
         !controller.isFiltering &&
         notebook.id == controller.selectedNotebookId;
 
-    return ListTile(
-      dense: true,
-      leading: const Icon(Icons.folder_outlined, size: 20),
-      title: Text(
-        notebook.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      selected: selected,
-      selectedTileColor: theme.colorScheme.secondaryContainer,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-      ),
-      contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 0, 4, 0),
-      onTap: () => controller.selectNotebook(notebook.id),
-      trailing: PopupMenuButton<_NotebookMenuAction>(
-        tooltip: l10n.actionMoreTooltip,
-        icon: const Icon(Icons.more_vert_rounded, size: 18),
-        onSelected: (_NotebookMenuAction action) =>
-            _handleNotebookAction(context, action, notebook, l10n),
-        itemBuilder: (BuildContext _) => <PopupMenuEntry<_NotebookMenuAction>>[
-          PopupMenuItem<_NotebookMenuAction>(
-            value: _NotebookMenuAction.rename,
-            child: Text(l10n.actionRename),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: ListTile(
+        dense: true,
+        leading: Icon(
+          selected ? Icons.folder_rounded : Icons.folder_outlined,
+          size: 19,
+        ),
+        title: Text(
+          notebook.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
           ),
-          if (index > 0)
-            PopupMenuItem<_NotebookMenuAction>(
-              value: _NotebookMenuAction.moveUp,
-              child: Text(l10n.actionMoveUp),
+        ),
+        selected: selected,
+        selectedTileColor: theme.colorScheme.secondaryContainer,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+        ),
+        contentPadding: const EdgeInsetsDirectional.fromSTEB(10, 0, 2, 0),
+        onTap: () => controller.selectNotebook(notebook.id),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _CountBadge(count: notebook.noteIds.length),
+            PopupMenuButton<_NotebookMenuAction>(
+              tooltip: l10n.actionMoreTooltip,
+              icon: Icon(
+                Icons.more_horiz_rounded,
+                size: 18,
+                color: colors.mutedText,
+              ),
+              onSelected: (_NotebookMenuAction action) =>
+                  unawaited(_handleNotebookAction(context, action, notebook, l10n)),
+              itemBuilder: (BuildContext _) =>
+                  <PopupMenuEntry<_NotebookMenuAction>>[
+                PopupMenuItem<_NotebookMenuAction>(
+                  value: _NotebookMenuAction.rename,
+                  child: Text(l10n.actionRename),
+                ),
+                if (index > 0)
+                  PopupMenuItem<_NotebookMenuAction>(
+                    value: _NotebookMenuAction.moveUp,
+                    child: Text(l10n.actionMoveUp),
+                  ),
+                if (index < totalCount - 1)
+                  PopupMenuItem<_NotebookMenuAction>(
+                    value: _NotebookMenuAction.moveDown,
+                    child: Text(l10n.actionMoveDown),
+                  ),
+                PopupMenuItem<_NotebookMenuAction>(
+                  value: _NotebookMenuAction.delete,
+                  child: Text(l10n.actionDelete),
+                ),
+              ],
             ),
-          if (index < totalCount - 1)
-            PopupMenuItem<_NotebookMenuAction>(
-              value: _NotebookMenuAction.moveDown,
-              child: Text(l10n.actionMoveDown),
-            ),
-          PopupMenuItem<_NotebookMenuAction>(
-            value: _NotebookMenuAction.delete,
-            child: Text(l10n.actionDelete),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -404,7 +431,7 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
         ),
         if (notes.isEmpty)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
             child: Text(
               controller.isFiltering
                   ? l10n.noSearchMatches
@@ -416,7 +443,15 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
           )
         else
           for (var i = 0; i < notes.length; i++)
-            _buildNoteTile(context, notes[i], i, notes.length, l10n, colors, theme),
+            _buildNoteTile(
+              context,
+              notes[i],
+              i,
+              notes.length,
+              l10n,
+              colors,
+              theme,
+            ),
       ],
     );
   }
@@ -432,78 +467,89 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
   ) {
     final controller = widget.controller;
     final canReorder = !controller.isFiltering;
+    final selected = note.id == controller.selectedNoteId;
 
-    return ListTile(
-      leading: const Icon(Icons.description_outlined, size: 20),
-      title: Text(
-        note.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            l10n.pageAndStrokeMeta(note.pages.length, note.totalStrokeCount),
-            style: theme.textTheme.bodySmall?.copyWith(color: colors.mutedText),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: ListTile(
+        title: Text(
+          note.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
           ),
-          if (note.tags.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                note.tags.map((t) => '#$t').join(' '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.primary,
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              l10n.pageAndStrokeMeta(note.pages.length, note.totalStrokeCount),
+              style:
+                  theme.textTheme.bodySmall?.copyWith(color: colors.mutedText),
+            ),
+            if (note.tags.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  note.tags.map((t) => '#$t').join(' '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.primary,
+                  ),
                 ),
               ),
-            ),
-        ],
-      ),
-      selected: note.id == controller.selectedNoteId,
-      selectedTileColor: theme.colorScheme.primaryContainer,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 2, 4, 2),
-      onTap: () {
-        controller.selectNote(note.id);
-        widget.onNoteSelected?.call();
-      },
-      trailing: PopupMenuButton<_NoteMenuAction>(
-        tooltip: l10n.actionMoreTooltip,
-        icon: const Icon(Icons.more_vert_rounded, size: 18),
-        onSelected: (_NoteMenuAction action) =>
-            _handleNoteAction(context, action, note, l10n),
-        itemBuilder: (BuildContext _) => <PopupMenuEntry<_NoteMenuAction>>[
-          PopupMenuItem<_NoteMenuAction>(
-            value: _NoteMenuAction.rename,
-            child: Text(l10n.actionRename),
+          ],
+        ),
+        selected: selected,
+        selectedTileColor: theme.colorScheme.primaryContainer,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 2, 2, 2),
+        onTap: () {
+          controller.selectNote(note.id);
+          widget.onNoteSelected?.call();
+        },
+        trailing: PopupMenuButton<_NoteMenuAction>(
+          tooltip: l10n.actionMoreTooltip,
+          icon: Icon(
+            Icons.more_horiz_rounded,
+            size: 18,
+            color: colors.mutedText,
           ),
-          PopupMenuItem<_NoteMenuAction>(
-            value: _NoteMenuAction.editTags,
-            child: Text(l10n.actionEditTags),
-          ),
-          if (canReorder && index > 0)
+          onSelected: (_NoteMenuAction action) =>
+              unawaited(_handleNoteAction(context, action, note, l10n)),
+          itemBuilder: (BuildContext _) => <PopupMenuEntry<_NoteMenuAction>>[
             PopupMenuItem<_NoteMenuAction>(
-              value: _NoteMenuAction.moveUp,
-              child: Text(l10n.actionMoveUp),
+              value: _NoteMenuAction.rename,
+              child: Text(l10n.actionRename),
             ),
-          if (canReorder && index < totalCount - 1)
             PopupMenuItem<_NoteMenuAction>(
-              value: _NoteMenuAction.moveDown,
-              child: Text(l10n.actionMoveDown),
+              value: _NoteMenuAction.editTags,
+              child: Text(l10n.actionEditTags),
             ),
-          if (controller.notebooks.length > 1)
+            if (canReorder && index > 0)
+              PopupMenuItem<_NoteMenuAction>(
+                value: _NoteMenuAction.moveUp,
+                child: Text(l10n.actionMoveUp),
+              ),
+            if (canReorder && index < totalCount - 1)
+              PopupMenuItem<_NoteMenuAction>(
+                value: _NoteMenuAction.moveDown,
+                child: Text(l10n.actionMoveDown),
+              ),
+            if (controller.notebooks.length > 1)
+              PopupMenuItem<_NoteMenuAction>(
+                value: _NoteMenuAction.moveToNotebook,
+                child: Text(l10n.actionMoveToNotebook),
+              ),
             PopupMenuItem<_NoteMenuAction>(
-              value: _NoteMenuAction.moveToNotebook,
-              child: Text(l10n.actionMoveToNotebook),
+              value: _NoteMenuAction.trash,
+              child: Text(l10n.actionMoveToTrash),
             ),
-          PopupMenuItem<_NoteMenuAction>(
-            value: _NoteMenuAction.trash,
-            child: Text(l10n.actionMoveToTrash),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -520,7 +566,7 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 8, 4),
+          padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 4, 4),
           child: Row(
             children: <Widget>[
               Expanded(
@@ -535,7 +581,7 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
               if (trashed.isNotEmpty)
                 TextButton(
                   onPressed: () =>
-                      _confirmEmptyTrash(context, l10n, controller),
+                      unawaited(_confirmEmptyTrash(context, l10n, controller)),
                   child: Text(l10n.emptyTrashAction),
                 ),
             ],
@@ -543,7 +589,7 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
         ),
         if (trashed.isEmpty)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
             child: Text(
               l10n.trashEmpty,
               style: theme.textTheme.bodySmall?.copyWith(
@@ -584,11 +630,13 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
                   IconButton(
                     tooltip: l10n.actionDeletePermanently,
                     icon: const Icon(Icons.delete_forever_outlined, size: 18),
-                    onPressed: () => _confirmPermanentDelete(
-                      context,
-                      entry.noteId,
-                      l10n,
-                      controller,
+                    onPressed: () => unawaited(
+                      _confirmPermanentDelete(
+                        context,
+                        entry.noteId,
+                        l10n,
+                        controller,
+                      ),
                     ),
                   ),
                 ],
@@ -596,46 +644,6 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
             ),
       ],
     );
-  }
-
-  Future<void> _promptImportFile(
-    BuildContext context,
-    AppLocalizations l10n,
-    WorkspaceController controller,
-  ) async {
-    final fieldController = TextEditingController();
-    try {
-      final path = await showDialog<String>(
-        context: context,
-        builder: (BuildContext dialogContext) {
-          return AlertDialog(
-            title: Text(l10n.dialogImportFileTitle),
-            content: TextField(
-              controller: fieldController,
-              autofocus: true,
-              decoration: InputDecoration(labelText: l10n.dialogImportFileHint),
-            ),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text(l10n.dialogCancel),
-              ),
-              FilledButton(
-                onPressed: () =>
-                    Navigator.of(dialogContext).pop(fieldController.text),
-                child: Text(l10n.dialogImportButton),
-              ),
-            ],
-          );
-        },
-      );
-      if (path != null && path.trim().isNotEmpty) {
-        await controller.importFileFromPath(path);
-        widget.onNoteSelected?.call();
-      }
-    } finally {
-      fieldController.dispose();
-    }
   }
 
   Future<void> _handleNotebookAction(
@@ -647,12 +655,13 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
     final controller = widget.controller;
     switch (action) {
       case _NotebookMenuAction.rename:
-        final nextTitle = await _showTextDialog(
+        final nextTitle = await showTextPromptDialog(
           context: context,
           title: l10n.dialogRenameNotebookTitle,
           label: l10n.dialogTitleLabel,
           initialValue: notebook.title,
-          l10n: l10n,
+          confirmLabel: l10n.dialogSave,
+          cancelLabel: l10n.dialogCancel,
         );
         if (nextTitle != null && nextTitle.trim().isNotEmpty) {
           await controller.renameNotebook(notebook.id, nextTitle);
@@ -691,12 +700,13 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
     final controller = widget.controller;
     switch (action) {
       case _NoteMenuAction.rename:
-        final nextTitle = await _showTextDialog(
+        final nextTitle = await showTextPromptDialog(
           context: context,
           title: l10n.dialogRenameNoteTitle,
           label: l10n.dialogTitleLabel,
           initialValue: note.title,
-          l10n: l10n,
+          confirmLabel: l10n.dialogSave,
+          cancelLabel: l10n.dialogCancel,
         );
         if (nextTitle != null && nextTitle.trim().isNotEmpty) {
           await controller.renameNote(note.id, nextTitle);
@@ -704,12 +714,13 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
         return;
 
       case _NoteMenuAction.editTags:
-        final raw = await _showTextDialog(
+        final raw = await showTextPromptDialog(
           context: context,
           title: l10n.dialogEditTagsTitle,
           label: l10n.dialogTagsHint,
           initialValue: note.tags.join(', '),
-          l10n: l10n,
+          confirmLabel: l10n.dialogSave,
+          cancelLabel: l10n.dialogCancel,
         );
         if (raw != null) {
           await controller.setNoteTags(note.id, raw.split(','));
@@ -777,44 +788,6 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
     }
   }
 
-  Future<String?> _showTextDialog({
-    required BuildContext context,
-    required String title,
-    required String label,
-    required String initialValue,
-    required AppLocalizations l10n,
-  }) async {
-    final fieldController = TextEditingController(text: initialValue);
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (BuildContext dialogContext) {
-          return AlertDialog(
-            title: Text(title),
-            content: TextField(
-              controller: fieldController,
-              autofocus: true,
-              decoration: InputDecoration(labelText: label),
-            ),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text(l10n.dialogCancel),
-              ),
-              FilledButton(
-                onPressed: () =>
-                    Navigator.of(dialogContext).pop(fieldController.text),
-                child: Text(l10n.dialogSave),
-              ),
-            ],
-          );
-        },
-      );
-    } finally {
-      fieldController.dispose();
-    }
-  }
-
   Future<bool> _showConfirmDialog({
     required BuildContext context,
     required String title,
@@ -867,14 +840,6 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
       },
     );
   }
-
-  IconData _themeIcon(ThemeMode mode) {
-    return switch (mode) {
-      ThemeMode.system => Icons.brightness_auto_rounded,
-      ThemeMode.light => Icons.light_mode_outlined,
-      ThemeMode.dark => Icons.dark_mode_outlined,
-    };
-  }
 }
 
 enum _NotebookMenuAction { rename, moveUp, moveDown, delete }
@@ -886,6 +851,22 @@ enum _NoteMenuAction {
   moveDown,
   moveToNotebook,
   trash,
+}
+
+class _CountBadge extends StatelessWidget {
+  const _CountBadge({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.notedColors;
+    final theme = Theme.of(context);
+    return Text(
+      '$count',
+      style: theme.textTheme.labelSmall?.copyWith(color: colors.mutedText),
+    );
+  }
 }
 
 class _SectionHeader extends StatelessWidget {
@@ -904,15 +885,16 @@ class _SectionHeader extends StatelessWidget {
     final colors = context.notedColors;
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 8, 4),
+      padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 2, 4),
       child: Row(
         children: <Widget>[
           Expanded(
             child: Text(
-              title,
-              style: theme.textTheme.labelMedium?.copyWith(
+              title.toUpperCase(),
+              style: theme.textTheme.labelSmall?.copyWith(
                 color: colors.mutedText,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
               ),
             ),
           ),
@@ -920,7 +902,7 @@ class _SectionHeader extends StatelessWidget {
             visualDensity: VisualDensity.compact,
             tooltip: tooltip,
             onPressed: onAdd,
-            icon: const Icon(Icons.add_rounded, size: 20),
+            icon: const Icon(Icons.add_rounded, size: 19),
           ),
         ],
       ),

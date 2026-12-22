@@ -28,12 +28,68 @@ class AppLocalizations {
   String _t(String en, String ar) => _isArabic ? ar : en;
 
   String get appTitle => _t('Noted', 'نوتد');
-  String get milestoneBadge => _t('Milestone 5 Editing', 'تحرير المرحلة ٥');
+  String get milestoneBadge => _t('v0.1.0-beta.2', 'v0.1.0-beta.2');
   String get notebooksHeader => _t('Notebooks', 'الدفاتر');
   String get notesHeader => _t('Notes', 'الملاحظات');
   String get newNoteTooltip => _t('New empty note', 'ملاحظة فارغة جديدة');
   String get newNotebookTooltip => _t('New notebook', 'دفتر جديد');
-  String get openSidebarTooltip => _t('Open notebooks', 'فتح الدفاتر');
+  String get openSidebarTooltip => _t('Show sidebar', 'إظهار القائمة');
+  String get closeSidebarTooltip => _t('Hide sidebar', 'إخفاء القائمة');
+  String get settingsTooltip => _t('Settings', 'الإعدادات');
+  String get settingsTitle => _t('Settings', 'الإعدادات');
+  String get settingsWritingSection =>
+      _t('Writing & Input', 'الكتابة والإدخال');
+  String get settingsPaperSection =>
+      _t('Paper & Dark Mode', 'الورق والوضع الداكن');
+  String get settingsAppearanceSection =>
+      _t('Appearance & Language', 'المظهر واللغة');
+  String get settingsDiagnosticsSection => _t('Diagnostics', 'التشخيص');
+  String get autoSaveTitle => _t('Auto-save notes', 'الحفظ التلقائي للملاحظات');
+  String get autoSaveSubtitle => _t(
+        'Saves changes locally after you pause writing.',
+        'يحفظ التغييرات محلياً بعد التوقف عن الكتابة.',
+      );
+  String get longPressWheelTitle =>
+      _t('Long-press quick wheel', 'عجلة الاختصارات بالضغط المطوّل');
+  String get longPressWheelSubtitle => _t(
+        'Hold still on the canvas to change ink color, tools, or import.',
+        'اضغط مطولاً على اللوحة لتغيير اللون أو الأداة أو الاستيراد.',
+      );
+  String get invertedStylusTitle =>
+      _t('Inverted stylus erases', 'قلب القلم للممحاة');
+  String get invertedStylusSubtitle => _t(
+        'Uses the eraser end when exposed by the OS and stylus.',
+        'يستخدم طرف الممحاة عند دعم النظام والقلم.',
+      );
+  String get paperModeFollowTheme =>
+      _t('Follow theme', 'تبعاً للسمة');
+  String get paperModeAlwaysWhite =>
+      _t('White paper', 'ورق أبيض');
+  String get paperModeSubtitle => _t(
+        'In dark paper mode, dark ink displays as crisp light ink without changing exported files.',
+        'في الوضع الداكن يظهر الحبر الداكن فاتحاً دون تغيير الملفات المصدّرة.',
+      );
+  String get keepAssetsWhiteTitle =>
+      _t('Keep PDFs & images on white paper', 'إبقاء PDF والصور على ورق أبيض');
+  String get keepAssetsWhiteSubtitle => _t(
+        'Prevents dark-mode inversion on imported documents.',
+        'يمنع عكس ألوان المستندات المستوردة في الوضع الداكن.',
+      );
+  String get themeSystem => _t('System', 'النظام');
+  String get themeLight => _t('Light', 'فاتح');
+  String get themeDark => _t('Dark', 'داكن');
+  String get showStylusProbeTitle =>
+      _t('Show stylus diagnostics panel', 'إظهار لوحة فحص القلم');
+  String get savingBadge => _t('Saving…', 'جارٍ الحفظ…');
+  String get savedBadge => _t('Saved', 'محفوظ');
+  String get exportMenuTooltip => _t('Export', 'تصدير');
+  String get exportBackupNoted =>
+      _t('Export .noted backup', 'تصدير نسخة ‎.noted');
+  String get dismissTooltip => _t('Dismiss', 'إغلاق');
+  String get quickMenuTitle => _t('Quick Menu', 'قائمة سريعة');
+  String get quickMenuClose => _t('Close', 'إغلاق');
+  String get quickMenuImport => _t('Import', 'استيراد');
+  String get quickMenuAddPage => _t('Add page', 'صفحة جديدة');
   String get toggleThemeTooltip => _t('Switch theme', 'تبديل السمة');
   String get toggleLocaleTooltip => _t('Switch language', 'تغيير اللغة');
   String get retryAction => _t('Retry', 'إعادة المحاولة');
@@ -173,6 +229,10 @@ class AppLocalizations {
         'مسار محلي (‎.pdf, .png, .jpg, .jpeg, .noted)',
       );
   String get dialogImportButton => _t('Import', 'استيراد');
+  String get importNoReadAccessError => _t(
+        'Could not read bytes from the selected file.',
+        'تعذّرت قراءة محتوى الملف المحدد.',
+      );
   String get pdfBackgroundNotice => _t(
         'Original PDF is preserved verbatim inside .noted. Native PDF page preview requires platform PDFKit/PdfRenderer (planned).',
         'تم حفظ ملف PDF الأصلي بالكامل داخل ‎.noted. معاينة صفحات PDF تتطلب PDFKit/PdfRenderer الأصلي (مخطط له).',
