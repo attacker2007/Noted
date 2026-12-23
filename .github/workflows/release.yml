@@ -68,10 +68,11 @@ jobs:
             fi
           done
           flutter create --platforms=android --org io.github.attacker2007 .
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
+          python3 -c "import base64, os, pathlib; raw = ''.join(os.environ['ANDROID_KEYSTORE_BASE64'].split()); pathlib.Path('android/app/upload-keystore.jks').write_bytes(base64.b64decode(raw, validate=True))"
           STORE_PASS=$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')
           KEY_PASS=$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n')
           KEY_ALIAS=$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n')
+          keytool -list -keystore android/app/upload-keystore.jks -storepass "$STORE_PASS" -alias "$KEY_ALIAS" >/dev/null
           cat > android/key.properties <<EOF
           storePassword=${STORE_PASS}
           keyPassword=${KEY_PASS}

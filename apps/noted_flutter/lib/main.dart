@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:noted_core/noted_core.dart';
 
 import 'package:noted_flutter/l10n/app_localizations.dart';
 import 'package:noted_flutter/state/workspace_controller.dart';
@@ -14,7 +15,12 @@ void main() {
 }
 
 class NotedApp extends StatefulWidget {
-  const NotedApp({super.key});
+  const NotedApp({
+    super.key,
+    this.repository,
+  });
+
+  final LocalLibraryRepository? repository;
 
   @override
   State<NotedApp> createState() => _NotedAppState();
@@ -27,7 +33,7 @@ class _NotedAppState extends State<NotedApp> {
   @override
   void initState() {
     super.initState();
-    _controller = WorkspaceController();
+    _controller = WorkspaceController(repository: widget.repository);
     _stylusAdapter = FlutterPointerStylusAdapter();
   }
 
