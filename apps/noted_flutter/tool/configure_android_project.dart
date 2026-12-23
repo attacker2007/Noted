@@ -3,11 +3,17 @@ import 'dart:io';
 const String _applicationId = 'io.github.attacker2007.noted';
 const String _appLabel = 'Noted';
 
+const String _keystoreImports = '''
+import java.io.FileInputStream
+import java.util.Properties
+
+''';
+
 const String _keystoreLoaderBlock = '''
-val keystoreProperties = java.util.Properties()
+val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
-    java.io.FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
 
 android {''';
@@ -75,6 +81,10 @@ void main(List<String> args) {
     appIdPattern,
     'applicationId = "$_applicationId"',
   );
+
+  if (!gradle.contains('import java.util.Properties')) {
+    gradle = '$_keystoreImports$gradle';
+  }
 
   if (!gradle.contains('val keystorePropertiesFile =')) {
     final androidBlockPattern = RegExp(r'^android\s*\{', multiLine: true);
