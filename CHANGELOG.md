@@ -11,6 +11,7 @@ UX polish, crash fixes, native file picker, auto-save, and Nebo-style dark-mode 
 - **Crash when editing tags or canceling import**: replaced inline `TextEditingController` disposal in `finally` blocks with a dedicated `TextPromptDialog` `StatefulWidget` that disposes its controller inside `State.dispose()`.
 - **Black/dark ink invisible in Dark Mode**: added pure-Dart `adaptInkColorForDisplay` so dark ink renders crisp light/white on dark paper without altering stored `.noted` or exported PDF/PNG colors.
 - **Persistent storage path**: wired `path_provider` (`getApplicationDocumentsDirectory()/noted_library`) with automatic fallback to `Directory.systemTemp` for tests.
+- **Smooth Android updates & package identity**: set permanent Android application ID (`io.github.attacker2007.noted`), display name (`Noted`), and permanent release signing via GitHub Secrets so future releases update cleanly in-place without package conflicts. *(One-time step: uninstall `v0.1.0-beta.1` before installing `v0.1.0-beta.2`, since `v0.1.0-beta.1` used `com.example.noted_flutter` with a temporary CI debug key.)*
 
 ### Added
 - **Native OS file manager import & Save-As export** (`file_picker: ^13.0.0`): pick `.pdf`, `.png`, `.jpg`, `.jpeg`, and `.noted` via the system file picker, and choose where to save exported PDF, PNG, and `.noted` files (cancel exits cleanly).

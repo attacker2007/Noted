@@ -131,9 +131,9 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
               isSelected: session.stylusOnlyDraw,
               onPressed: () =>
                   controller.setStylusOnlyDraw(!session.stylusOnlyDraw),
-              icon: const Icon(Icons.stylus_note_outlined),
+              icon: const Icon(Icons.draw_outlined),
               selectedIcon: Icon(
-                Icons.stylus_note_rounded,
+                Icons.draw_rounded,
                 color: theme.colorScheme.primary,
               ),
             ),

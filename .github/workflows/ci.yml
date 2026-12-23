@@ -42,16 +42,17 @@ jobs:
       - name: Create runner, analyze & build debug APK
         working-directory: apps/noted_flutter
         run: |
-          flutter create --platforms=android .
+          flutter create --platforms=android --org io.github.attacker2007 .
+          dart tool/configure_android_project.dart
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
-          flutter build apk --debug
-      - name: Upload debug APK
+          flutter build apk --release
+      - name: Upload CI APK
         uses: actions/upload-artifact@v4
         with:
-          name: noted-android-debug-apk
-          path: apps/noted_flutter/build/app/outputs/flutter-apk/app-debug.apk
+          name: noted-android-ci-apk
+          path: apps/noted_flutter/build/app/outputs/flutter-apk/app-release.apk
 
   flutter_ios:
     name: Flutter iOS (Analyze & Unsigned Build)
@@ -64,7 +65,7 @@ jobs:
       - name: Create runner, analyze & build unsigned iOS
         working-directory: apps/noted_flutter
         run: |
-          flutter create --platforms=ios .
+          flutter create --platforms=ios --org io.github.attacker2007 .
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test

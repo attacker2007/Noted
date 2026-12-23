@@ -37,15 +37,63 @@ jobs:
           dart run test/editing_tools_test.dart
           dart run bin/roundtrip_sample.dart --out ../../dist/sample.noted
 
-      - name: Build Android preview debug APK
-        working-directory: apps/noted_flutter
+      - name: Verify app version matches release tag
         run: |
-          flutter create --platforms=android .
+          APP_VERSION=$(grep -E '^version:[[:space:]]+' apps/noted_flutter/pubspec.yaml | head -n1 | awk '{print $2}')
+          if [[ ! "$APP_VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)\+([1-9][0-9]*)$ ]]; then
+            echo "ERROR: Invalid pubspec version '$APP_VERSION'. Expected <semver>+<positiveInt>." >&2
+            exit 1
+          fi
+          SEMVER="${BASH_REMATCH[1]}"
+          VERSION_CODE="${BASH_REMATCH[3]}"
+          EXPECTED_TAG="v${SEMVER}"
+          if [[ "$GITHUB_REF_NAME" != "$EXPECTED_TAG" ]]; then
+            echo "ERROR: Tag '$GITHUB_REF_NAME' does not match pubspec version '$APP_VERSION' (expected '$EXPECTED_TAG')." >&2
+            exit 1
+          fi
+          echo "Verified tag $GITHUB_REF_NAME matches pubspec version $APP_VERSION (versionCode=$VERSION_CODE)."
+
+      - name: Build release-signed Android APK
+        working-directory: apps/noted_flutter
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!var}" ]]; then
+              echo "ERROR: Missing required GitHub secret: $var" >&2
+              exit 1
+            fi
+          done
+          flutter create --platforms=android --org io.github.attacker2007 .
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
+          STORE_PASS=$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')
+          KEY_PASS=$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n')
+          KEY_ALIAS=$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n')
+          cat > android/key.properties <<EOF
+          storePassword=${STORE_PASS}
+          keyPassword=${KEY_PASS}
+          keyAlias=${KEY_ALIAS}
+          storeFile=upload-keystore.jks
+          EOF
+          dart tool/configure_android_project.dart --require-release-signing
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
-          flutter build apk --debug
-          cp build/app/outputs/flutter-apk/app-debug.apk "../../dist/noted-${GITHUB_REF_NAME}-android-debug.apk"
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "../../dist/noted-${GITHUB_REF_NAME}-android.apk"
+          CERT_OUT=$(keytool -printcert -jarfile "../../dist/noted-${GITHUB_REF_NAME}-android.apk")
+          echo "$CERT_OUT"
+          if echo "$CERT_OUT" | grep -q "CN=Android Debug"; then
+            echo "ERROR: Release APK is signed with the Android Debug certificate!" >&2
+            exit 1
+          fi
+          if ! echo "$CERT_OUT" | grep -q "CN=Noted"; then
+            echo "ERROR: Release APK certificate does not contain CN=Noted!" >&2
+            exit 1
+          fi
 
       - name: Create GitHub Release
         run: |
@@ -57,13 +105,15 @@ jobs:
             printf '%s\n' "Preview beta release of **Noted**."
             printf '\n'
             printf '%s\n' "- Pure Dart core (\`noted_core\`) verified on CI (\`dart analyze\` + all 5 test suites)."
-            printf '%s\n' "- Flutter app analyzed, widget-tested, and built as a **debug-signed Android preview APK**."
+            printf '%s\n' "- Flutter app analyzed, widget-tested, and built as a **release-signed Android APK** (\`io.github.attacker2007.noted\`)."
+            printf '%s\n' "- Uses a permanent release signing key so future releases update cleanly in-place without package conflicts."
+            printf '%s\n' "- **One-time note for \`v0.1.0-beta.1\` users**: because \`v0.1.0-beta.1\` used the default \`com.example.noted_flutter\` package ID with a one-off debug key, uninstall \`v0.1.0-beta.1\` once before installing this release."
             printf '%s\n' "- Includes \`sample.noted\` (\`.noted\` v1.0.0 lossless archive sample)."
             printf '\n'
             printf '%s\n' "See \`CHANGELOG.md\` for full release notes and known beta limitations."
           } > dist/release-notes.md
           gh release create "$GITHUB_REF_NAME" \
-            "dist/noted-${GITHUB_REF_NAME}-android-debug.apk" \
+            "dist/noted-${GITHUB_REF_NAME}-android.apk" \
             "dist/sample.noted" \
             --title "Noted ${GITHUB_REF_NAME}" \
             --notes-file dist/release-notes.md \

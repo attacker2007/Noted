@@ -901,7 +901,7 @@ class WorkspaceController extends ChangeNotifier {
         pageIndex: pageIndex,
       );
 
-      final String? savedPath = await FilePicker.saveFile(
+      final Uri? savedUri = await FilePicker.saveFile(
         fileName: payload.suggestedFileName,
         bytes: payload.bytes,
         type: FileType.custom,
@@ -909,14 +909,18 @@ class WorkspaceController extends ChangeNotifier {
       );
 
       // User canceled the native Save dialog.
-      if (savedPath == null) {
+      if (savedUri == null) {
         return;
       }
 
+      final savedDisplayPath = savedUri.scheme == 'file'
+          ? savedUri.toFilePath()
+          : savedUri.toString();
+
       // Desktop saveFile dialogs may return a path without writing bytes.
       try {
-        if (!savedPath.startsWith('content://')) {
-          final target = File(savedPath);
+        if (savedUri.scheme == 'file' || savedUri.scheme.isEmpty) {
+          final target = File(savedDisplayPath);
           if (!target.existsSync() || target.lengthSync() == 0) {
             target.writeAsBytesSync(payload.bytes, flush: true);
           }
@@ -929,7 +933,7 @@ class WorkspaceController extends ChangeNotifier {
         kind: StatusBannerKind.exported,
         formatLabel: label,
         byteLength: payload.bytes.length,
-        filePath: savedPath,
+        filePath: savedDisplayPath,
       );
     });
   }
@@ -951,19 +955,8 @@ class WorkspaceController extends ChangeNotifier {
       }
 
       final picked = files.first;
-      Uint8List? bytes = picked.bytes;
-      if (bytes == null && picked.path != null && picked.path!.isNotEmpty) {
-        bytes = await File(picked.path!).readAsBytes();
-      }
-      if (bytes == null && picked.readStream != null) {
-        final builder = BytesBuilder(copy: false);
-        await for (final chunk in picked.readStream!) {
-          builder.add(chunk);
-        }
-        bytes = builder.takeBytes();
-      }
-
-      if (bytes == null || bytes.isEmpty) {
+      final Uint8List bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
         throw const ArchiveFormatException(
           'Could not read bytes from the selected file.',
         );

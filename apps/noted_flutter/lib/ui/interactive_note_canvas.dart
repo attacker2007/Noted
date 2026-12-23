@@ -368,12 +368,14 @@ class _InteractiveNoteCanvasState extends State<InteractiveNoteCanvas> {
     const barWidth = 310.0;
     const barHeight = 46.0;
     final left = (topCenter.x - barWidth / 2)
-        .clamp(12.0, math.max(12.0, viewportSize.width - barWidth - 12.0));
+        .clamp(12.0, math.max(12.0, viewportSize.width - barWidth - 12.0))
+        .toDouble();
     final preferTop = topCenter.y - barHeight - 16;
     final top = preferTop >= 12.0
         ? preferTop
         : (bottomCenter.y + 16)
-            .clamp(12.0, math.max(12.0, viewportSize.height - barHeight - 64));
+            .clamp(12.0, math.max(12.0, viewportSize.height - barHeight - 64))
+            .toDouble();
 
     return Positioned(
       left: left,
