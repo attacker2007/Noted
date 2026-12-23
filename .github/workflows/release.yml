@@ -85,7 +85,12 @@ jobs:
           flutter test
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk "../../dist/noted-${GITHUB_REF_NAME}-android.apk"
-          CERT_OUT=$(keytool -printcert -jarfile "../../dist/noted-${GITHUB_REF_NAME}-android.apk")
+          APKSIGNER=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner | sort -V | tail -n1)
+          if [[ -z "$APKSIGNER" ]]; then
+            echo "ERROR: apksigner not found in Android SDK build-tools!" >&2
+            exit 1
+          fi
+          CERT_OUT=$("$APKSIGNER" verify --print-certs "../../dist/noted-${GITHUB_REF_NAME}-android.apk")
           echo "$CERT_OUT"
           if echo "$CERT_OUT" | grep -q "CN=Android Debug"; then
             echo "ERROR: Release APK is signed with the Android Debug certificate!" >&2
