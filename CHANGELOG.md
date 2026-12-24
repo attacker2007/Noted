@@ -16,7 +16,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - **Annotated PDF & JPEG export backgrounds**: high-DPI (`3072px`) rasterized PDF backgrounds on Android and Flutter JPEG-to-PNG transcoding via `renderedPageBackgrounds`.
 - **Persisted app settings**: `AppSettings` (`settings.json` atomic writes) restores theme, language, paper mode, default page layout/mode, pen/highlighter colors & widths, eraser settings, stylus button bindings, and last selected notebook/note across all mutations.
 - **Hardware keyboard shortcuts**: `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`, `Ctrl/Cmd+S`, `Delete`/`Backspace` (selection), and `Escape` (clear selection).
-- **Web & Flutter 3.24+ compatibility**: `file_picker: ^11.0.3`, `.withOpacity(...)` compatibility, and conditional `dart:io` imports.
+- **Web & Flutter 3.50+ compatibility**: `file_picker: ^13.0.0`, `.withOpacity(...)` compatibility, and conditional `dart:io` imports.
 
 ### Fixed
 - **Immediate canvas repaint & refit**: added `CanvasEditSession.committedRevision` so Undo, Redo, layout template switches, Unlimited toggle, selection transforms, and page switches repaint immediately without touching the canvas again.

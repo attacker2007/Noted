@@ -234,7 +234,7 @@ private final class NotedStylusBridge: NSObject,
       "globalY": Double(loc.y),
       "timestampUs": Int64(ProcessInfo.processInfo.systemUptime * 1_000_000.0),
     ]
-    if #available(iOS 16.1, *) {
+    if #available(iOS 16.4, *) {
       payload["tiltRad"] = Double((.pi / 2.0) - recognizer.altitudeAngle)
       payload["orientationRad"] = Double(recognizer.azimuthAngle(in: view))
     }

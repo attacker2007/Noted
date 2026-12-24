@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
@@ -1205,7 +1204,7 @@ class WorkspaceController extends ChangeNotifier {
         );
       }
 
-      final String? savedPath = await FilePicker.saveFile(
+      final Uri? savedUri = await FilePicker.saveFile(
         fileName: payload.suggestedFileName,
         bytes: payload.bytes,
         type: FileType.custom,
@@ -1213,40 +1212,26 @@ class WorkspaceController extends ChangeNotifier {
       );
 
       // User canceled the native Save dialog.
-      if (savedPath == null) {
+      if (savedUri == null) {
         return;
       }
 
+      final savedDisplayPath = savedUri.scheme == 'file'
+          ? savedUri.toFilePath()
+          : savedUri.toString();
+
       // Desktop saveFile dialogs may return a path without writing bytes.
-      if (!kIsWeb && !savedPath.startsWith('content://')) {
-        await platformWriteFileBytesIfEmpty(savedPath, payload.bytes);
+      if (!kIsWeb && (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
+        await platformWriteFileBytesIfEmpty(savedDisplayPath, payload.bytes);
       }
 
       _statusBanner = StatusBannerData(
         kind: StatusBannerKind.exported,
         formatLabel: label,
         byteLength: payload.bytes.length,
-        filePath: savedPath,
+        filePath: savedDisplayPath,
       );
     });
-  }
-
-  Future<Uint8List?> _readPlatformFileBytes(PlatformFile picked) async {
-    Uint8List? bytes = picked.bytes;
-    if (bytes == null &&
-        !kIsWeb &&
-        picked.path != null &&
-        picked.path!.isNotEmpty) {
-      bytes = await platformReadFileBytes(picked.path!);
-    }
-    if (bytes == null && picked.readStream != null) {
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in picked.readStream!) {
-        builder.add(chunk);
-      }
-      bytes = builder.takeBytes();
-    }
-    return bytes;
   }
 
   /// Opens the native OS file manager to pick `.pdf`, `.png`, `.jpg`, `.jpeg`,
@@ -1256,19 +1241,18 @@ class WorkspaceController extends ChangeNotifier {
     if (nbId == null) return;
 
     await _runMutation(() async {
-      final FilePickerResult? result = await FilePicker.pickFiles(
+      final List<PlatformFile> files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>['pdf', 'png', 'jpg', 'jpeg', 'noted'],
-        withData: true,
       );
-      if (result == null || result.files.isEmpty) {
+      if (files.isEmpty) {
         // User canceled the picker — clean no-op.
         return;
       }
 
-      final picked = result.files.first;
-      final Uint8List? bytes = await _readPlatformFileBytes(picked);
-      if (bytes == null || bytes.isEmpty) {
+      final picked = files.first;
+      final Uint8List bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
         throw const ArchiveFormatException(
           'Could not read bytes from the selected file.',
         );
@@ -1310,18 +1294,17 @@ class WorkspaceController extends ChangeNotifier {
     if (session == null) return;
 
     await _runMutation(() async {
-      final FilePickerResult? result = await FilePicker.pickFiles(
+      final List<PlatformFile> files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>['png', 'jpg', 'jpeg'],
-        withData: true,
       );
-      if (result == null || result.files.isEmpty) {
+      if (files.isEmpty) {
         return;
       }
 
-      final picked = result.files.first;
-      final Uint8List? bytes = await _readPlatformFileBytes(picked);
-      if (bytes == null || bytes.isEmpty) {
+      final picked = files.first;
+      final Uint8List bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
         throw const ArchiveFormatException(
           'Could not read bytes from the selected file.',
         );
