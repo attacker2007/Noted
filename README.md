@@ -4,7 +4,7 @@ Noted is a free, open-source, offline-first handwriting notes app for Android an
 
 No cloud sync, accounts, subscriptions, analytics, or AI features are included.
 
-> **Current release**: **`v0.1.0-beta.2`** (preview beta — includes native file picker, Save-As export, auto-save, dark-mode smart ink, swipe page navigation, floating selection bar, long-press radial quick wheel, collapsible sidebar, and Settings sheet). See [CHANGELOG.md](CHANGELOG.md).
+> **Current release**: **`v0.1.0-beta.3`** (final preview beta ahead of `v0.1.0` — includes native Android/iOS stylus & PDF bridges, page templates, unlimited canvas mode, high-DPI/vector annotated PDF & PNG export, native file picker, Save-As export, auto-save, persisted settings, dark-mode smart ink, keyboard shortcuts, swipe page navigation, floating selection bar, long-press radial quick wheel, collapsible sidebar, Settings sheet, and full responsive/RTL polish). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Repository Layout
 
@@ -12,11 +12,12 @@ No cloud sync, accounts, subscriptions, analytics, or AI features are included.
 Noted/
 ├── docs/
 │   ├── PLAN.md              # Architecture recommendation, platform pen roadmap & milestones
-│   └── ARCHIVE_FORMAT.md    # Formal .noted v1.0.0 ZIP archive specification
+│   ├── ARCHIVE_FORMAT.md    # Formal .noted v1.0.0 ZIP archive specification
+│   └── NATIVE_STYLUS_BRIDGE.md # Platform-channel contract (Android Kotlin / iOS Swift)
 ├── packages/
 │   └── noted_core/          # Pure Dart core (zero external dependencies)
 │       ├── lib/             # Models, StylusInputSource, CanvasEditSession, NoteArchiveStore, .noted codec
-│       ├── bin/             # Sample .noted round-trip CLI
+│       ├── bin/             # Sample .noted round-trip & export CLIs
 │       └── test/            # Self-contained unit test suites
 └── apps/
     └── noted_flutter/       # Tablet-first, phone-responsive Flutter UI & interactive ink canvas
@@ -51,10 +52,11 @@ dart run bin/export_sample.dart --out-dir ..\..\scratch
    flutter doctor --android-licenses
    flutter doctor
    ```
-3. Generate the official Android runner (first time only), analyze, and run on a connected Android tablet (with USB debugging enabled):
+3. Generate the official Android runner (first time only), configure the native stylus/PDF bridge, analyze, and run on a connected Android tablet (with USB debugging enabled):
    ```powershell
    cd apps/noted_flutter
-   flutter create --platforms=android,ios .
+   flutter create --platforms=android,ios --org io.github.attacker2007 .
+   dart tool/configure_android_project.dart
    flutter pub get
    flutter analyze
    flutter devices
@@ -68,7 +70,8 @@ iOS builds cannot be compiled on Windows.
 1. On a Mac with **Xcode** and **Flutter SDK** (`>=3.24.0`) installed:
    ```bash
    cd apps/noted_flutter
-   flutter create --platforms=android,ios .
+   flutter create --platforms=ios --org io.github.attacker2007 .
+   dart tool/configure_ios_project.dart
    flutter pub get
    flutter analyze
    ```
@@ -79,38 +82,37 @@ iOS builds cannot be compiled on Windows.
    flutter run -d <ipad-device-id>
    ```
 
-## Implemented vs. Planned Features
+## Implemented Features
 
 | Area | Feature | Status |
 | --- | --- | --- |
-| Architecture | Product/technical plan & platform pen roadmap ([docs/PLAN.md](docs/PLAN.md)) | **Implemented (M1)** |
-| Native Archive | Versioned `.noted` v1.0.0 ZIP format spec ([docs/ARCHIVE_FORMAT.md](docs/ARCHIVE_FORMAT.md)) | **Implemented (M1)** |
-| Native Archive | Lossless export/import round-trip, CRC-32 checks, path-traversal safety, SemVer gating | **Verified (M1)** |
-| Storage | `NoteArchiveStore` (`MemoryNoteArchiveStore` + atomic `DirectoryNoteArchiveStore`) | **Verified (M2)** |
-| Canvas Core | `CanvasEditSession` (pen/highlighter strokes, honest nullable pressure, undo/redo, pan/zoom & multi-touch draft cancellation) | **Verified (M2)** |
-| Canvas UI | `InteractiveNoteCanvas` & `InkCanvasPainter` (pen/highlighter, colors/widths, undo/redo, pinch-zoom/pan, wheel zoom, page nav, Save/Reopen `.noted`) | **Implemented (M2 source; needs Flutter SDK to compile/run)** |
-| Local Library | `LocalLibraryRepository` (`library.json` index + atomic `notes/<id>.noted` archives) | **Verified (M3)** |
-| Organization | Notebook/note create, rename, reorder, move, tags, local search, Trash/Restore, permanent delete | **Verified (M3)** |
-| Page Management | Add, delete (with last-page guard), and reorder pages persisted in `.noted` | **Verified (M3)** |
-| App Shell | Tablet split view (`>= 720dp`) + phone drawer, Light/Dark themes, `en` LTR / `ar` RTL i18n, search/tag chips/trash UI, honest Stylus Probe | **Implemented (M1–M3 source; needs Flutter SDK to compile/run)** |
-| Platform Storage Path | Wiring OS app-documents directory instead of `Directory.systemTemp` fallback | **Planned (requires Flutter SDK + platform path)** |
-| Native Pen Bridge | Android Kotlin plugin (historical/coalesced/predicted points, front-buffered low-latency ink, stylus buttons, OS palm cancellation) | **Planned (not implemented)** |
-| Native Pen Bridge | iOS Swift plugin (coalesced/predicted touches, `UIPencilInteraction` double-tap/squeeze, hover, hardware palm rejection) | **Planned (not implemented)** |
-| Export | Export note or page to **PDF** (`PdfNoteExporter`, PDF 1.4 vector strokes, highlighter alpha, PNG/JPEG background XObjects) | **Verified (M4 core; UI wired)** |
-| Export | Export note page to **PNG** (`PngNoteExporter`, RGBA rasterizer, single-pass highlighter alpha, PNG background compositing) | **Verified (M4 core; UI wired)** |
-| Import | Import **PNG / JPEG** as proportional page backgrounds (original bytes preserved verbatim in `assets/`) | **Verified (M4 core; UI wired)** |
-| Import | Import **PDF** preserving original bytes verbatim in `assets/` (page count & `/MediaBox` extracted) | **Verified (M4 core; UI wired)** |
-| PDF Preview / Merge | Visual rendering of imported PDF pages on canvas & merging external PDF streams during export | **Planned (requires native PDFKit/PdfRenderer)** |
-| OS File Picker | Native Android/iOS file chooser dialog (currently local file path dialog in Flutter shell) | **Planned (requires Flutter plugin)** |
-| Editing & Gestures | Whole-stroke & partial-stroke eraser (vector splitting preserving nullable sensors, 1 undo step per swipe) | **Verified (M5 core; UI wired)** |
-| Editing & Gestures | Lasso selection (ray-casting polygon, drag-to-move, recolor, scale, duplicate, delete, multi-touch cancel) | **Verified (M5 core; UI wired)** |
-| Pen Customization | Configurable `StylusActionConfig` (`withBinding`, JSON round-trip), honest capability gating, inverted-stylus eraser, Flutter settings UI | **Verified (M5 core; UI wired)** |
-| Native Bridge Spec | `noted/stylus_control` & `noted/stylus_events` contract ([docs/NATIVE_STYLUS_BRIDGE.md](docs/NATIVE_STYLUS_BRIDGE.md)) + Dart channel client with fallback | **Contract & Dart client implemented (M5)** |
-| Native Pen Plugins | Compiled Android Kotlin & iOS Swift plugins (historical/predicted points, front-buffered ink, `UIPencilInteraction`) | **Planned (requires Flutter SDK + Android Studio / Xcode + tablets)** |
+| Architecture | Product/technical plan & platform pen roadmap ([docs/PLAN.md](docs/PLAN.md)) | **Implemented** |
+| Native Archive | Versioned `.noted` v1.0.0 ZIP format spec ([docs/ARCHIVE_FORMAT.md](docs/ARCHIVE_FORMAT.md)) | **Implemented** |
+| Native Archive | Lossless export/import round-trip, CRC-32 checks, path-traversal safety, SemVer gating | **Verified** |
+| Storage | `NoteArchiveStore` (`MemoryNoteArchiveStore` + atomic `DirectoryNoteArchiveStore`) | **Verified** |
+| Canvas Core | `CanvasEditSession` (pen/highlighter strokes, honest nullable pressure, undo/redo, pan/zoom, multi-touch draft cancellation, `committedRevision`) | **Verified** |
+| Canvas UI | `InteractiveNoteCanvas` & `InkCanvasPainter` (two-layer `RepaintBoundary`, dark-mode smart ink, swipe page flip, radial quick wheel, page templates, unlimited canvas) | **Verified** |
+| Local Library | `LocalLibraryRepository` (`library.json` index + atomic `notes/<id>.noted` archives) | **Verified** |
+| Organization | Notebook/note create, rename, reorder, move, tags, local search, Trash/Restore, permanent delete | **Verified** |
+| Page Management | Add, delete (with last-page guard), reorder, templates (`Blank`/`Ruled`/`Ruled + margin`/`Grid`/`Dot`/`Cornell`), unlimited canvas, insert image page | **Verified** |
+| App Shell | Tablet split view (`>= 720dp`) + phone drawer, Light/Dark themes, `en` LTR / `ar` RTL i18n, persisted `AppSettings`, keyboard shortcuts, honest Stylus Probe | **Verified** |
+| Platform Storage Path | OS app-documents directory via `path_provider` (with IO/memory fallback) | **Implemented** |
+| Native Pen Bridge | Android Kotlin plugin (`MotionEventPredictor`, historical coalesced points, unbuffered dispatch, 120Hz+ refresh rate, stylus buttons, OS palm cancellation, real tilt/orientation) | **Implemented & CI-built** |
+| Native Pen Bridge | iOS Swift plugin (coalesced/predicted touches, `UIPencilInteraction` double-tap/squeeze, `UIHoverGestureRecognizer`, hardware palm cancellation) | **Implemented & CI-built** |
+| Export | Export note or page to **PDF** (`PdfNoteExporter` with high-DPI rasterized PDF backgrounds on Android, plus lossless native `PDFKit` vector composition on iOS via `exportAnnotatedPdf`) | **Verified** |
+| Export | Export note page to **PNG** (`PngNoteExporter`, RGBA rasterizer, single-pass highlighter alpha, PNG/transcoded-JPEG/high-DPI-PDF background compositing) | **Verified** |
+| Import | Import **PNG / JPEG** as proportional page backgrounds or insert image pages into existing notes (original bytes preserved verbatim in `assets/`) | **Verified** |
+| Import | Import **PDF** preserving original bytes verbatim in `assets/` (page count & `/MediaBox` extracted) | **Verified** |
+| PDF Preview | Visual rendering of imported PDF pages on canvas via native Android `PdfRenderer` / iOS `PDFKit` | **Implemented & CI-built** |
+| OS File Picker | Native Android/iOS/Desktop/Web file chooser & Save-As dialog via `file_picker` | **Implemented** |
+| Editing & Gestures | Whole-stroke & partial-stroke eraser (vector splitting preserving nullable sensors, 1 undo step per swipe) | **Verified** |
+| Editing & Gestures | Lasso selection (ray-casting polygon, drag-to-move, floating action bar: recolor, scale, duplicate, delete, multi-touch cancel) | **Verified** |
+| Pen Customization | Configurable `StylusActionConfig` (`withBinding`, JSON round-trip), inverted-stylus eraser, Xiaomi Pad 6 `PageDown`/`PageUp` support, Flutter settings UI | **Verified** |
+| Native Bridge Spec | `noted/stylus_control`, `noted/stylus_events` & `noted/pdf_renderer` contract ([docs/NATIVE_STYLUS_BRIDGE.md](docs/NATIVE_STYLUS_BRIDGE.md)) + Dart channel client with fallback | **Implemented** |
 
 ## Publishing on GitHub
 
-This repository includes GitHub Actions workflows for CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) and tag-triggered pre-releases ([.github/workflows/release.yml](.github/workflows/release.yml)).
+This repository includes GitHub Actions workflows for CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) and tag-triggered releases ([.github/workflows/release.yml](.github/workflows/release.yml)).
 
 After configuring the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets, push a tag that matches the semantic version in `apps/noted_flutter/pubspec.yaml`:
 
@@ -120,7 +122,7 @@ git push -u origin main
 git push origin v<release-version>
 ```
 
-Pushing a prerelease tag such as `v0.1.0-beta.2` runs the `noted_core` checks, builds a release-signed Android APK, attaches `sample.noted`, and creates a GitHub prerelease. A final semantic-version tag creates a normal GitHub release.
+Pushing a prerelease tag such as `v0.1.0-beta.3` runs the `noted_core` checks, builds a release-signed Android APK, attaches `sample.noted`, and creates a GitHub prerelease. A final semantic-version tag creates a normal GitHub release.
 
 ## License
 

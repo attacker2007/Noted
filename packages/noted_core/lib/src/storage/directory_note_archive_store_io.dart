@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import '../archive/noted_archive_codec.dart';
@@ -16,6 +17,8 @@ class DirectoryNoteArchiveStore implements NoteArchiveStore {
 
   final String directoryPath;
   final IoFormatRegistry _ioRegistry;
+  final Map<String, Future<void>> _pendingWrites = <String, Future<void>>{};
+  static int _writeSeq = 0;
 
   static final RegExp _safeIdPattern = RegExp(r'^[a-zA-Z0-9_-]+$');
 
@@ -32,27 +35,81 @@ class DirectoryNoteArchiveStore implements NoteArchiveStore {
       );
     }
 
-    final payload = exporter.exportNote(note, assets: assets);
-    final dir = Directory(directoryPath);
-    if (!dir.existsSync()) {
-      dir.createSync(recursive: true);
+    final targetPath = _archivePathFor(safeId);
+    final dirPath = directoryPath;
+    final tempSuffix = '${DateTime.now().microsecondsSinceEpoch}-${_writeSeq++}.tmp';
+    final previousWrite = _pendingWrites[safeId];
+
+    Future<SavedArchiveInfo> performWrite() async {
+      if (previousWrite != null) {
+        try {
+          await previousWrite;
+        } catch (_) {
+          // Proceed with the latest save attempt even if a prior write failed.
+        }
+      }
+
+      if (exporter is NotedArchiveCodec) {
+        final assetSnapshot = Map<String, Uint8List>.of(assets);
+        final byteLength = await Isolate.run<int>(() {
+          final payload =
+              NotedArchiveCodec().exportNote(note, assets: assetSnapshot);
+          final dir = Directory(dirPath);
+          if (!dir.existsSync()) {
+            dir.createSync(recursive: true);
+          }
+          final targetFile = File(targetPath);
+          final tempFile = File('$targetPath.$tempSuffix');
+          tempFile.writeAsBytesSync(payload.bytes, flush: true);
+          if (targetFile.existsSync()) {
+            targetFile.deleteSync();
+          }
+          tempFile.renameSync(targetFile.path);
+          return payload.bytes.length;
+        });
+        return SavedArchiveInfo(
+          noteId: safeId,
+          location: targetPath,
+          byteLength: byteLength,
+          formatVersion: notedArchiveFormatVersion,
+          savedAtUtc: DateTime.now().toUtc(),
+        );
+      }
+
+      final payload = exporter.exportNote(note, assets: assets);
+      final dir = Directory(dirPath);
+      if (!dir.existsSync()) {
+        dir.createSync(recursive: true);
+      }
+
+      final targetFile = File(targetPath);
+      final tempFile = File('$targetPath.$tempSuffix');
+      tempFile.writeAsBytesSync(payload.bytes, flush: true);
+      if (targetFile.existsSync()) {
+        targetFile.deleteSync();
+      }
+      tempFile.renameSync(targetFile.path);
+
+      return SavedArchiveInfo(
+        noteId: safeId,
+        location: targetFile.path,
+        byteLength: payload.bytes.length,
+        formatVersion: notedArchiveFormatVersion,
+        savedAtUtc: DateTime.now().toUtc(),
+      );
     }
 
-    final targetFile = File(_archivePathFor(safeId));
-    final tempFile = File('${targetFile.path}.tmp');
-    tempFile.writeAsBytesSync(payload.bytes, flush: true);
-    if (targetFile.existsSync()) {
-      targetFile.deleteSync();
+    final future = performWrite();
+    final tracked = future.then<void>((_) {}, onError: (_) {});
+    _pendingWrites[safeId] = tracked;
+    try {
+      return await future;
+    } finally {
+      if (identical(_pendingWrites[safeId], tracked)) {
+        final removed = _pendingWrites.remove(safeId);
+        assert(identical(removed, tracked));
+      }
     }
-    tempFile.renameSync(targetFile.path);
-
-    return SavedArchiveInfo(
-      noteId: safeId,
-      location: targetFile.path,
-      byteLength: payload.bytes.length,
-      formatVersion: notedArchiveFormatVersion,
-      savedAtUtc: DateTime.now().toUtc(),
-    );
   }
 
   @override

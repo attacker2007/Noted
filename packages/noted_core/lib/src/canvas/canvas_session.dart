@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 
 import '../models/note_models.dart';
@@ -27,23 +28,43 @@ class ActiveStrokeDraft {
     required this.layerId,
     required this.tool,
     required this.inputSource,
-    required this.hasRealPressure,
-    required this.hasRealTilt,
+    required bool hasRealPressure,
+    required bool hasRealTilt,
     required List<StrokePoint> points,
     required DateTime startedAtUtc,
     required this.startTimestampUs,
-  })  : startedAtUtc = startedAtUtc.toUtc(),
+  })  : _hasRealPressure = hasRealPressure,
+        _hasRealTilt = hasRealTilt,
+        startedAtUtc = startedAtUtc.toUtc(),
         points = List<StrokePoint>.unmodifiable(points);
+
+  ActiveStrokeDraft._backed({
+    required this.id,
+    required this.layerId,
+    required this.tool,
+    required this.inputSource,
+    required bool hasRealPressure,
+    required bool hasRealTilt,
+    required List<StrokePoint> backingPoints,
+    required DateTime startedAtUtc,
+    required this.startTimestampUs,
+  })  : _hasRealPressure = hasRealPressure,
+        _hasRealTilt = hasRealTilt,
+        startedAtUtc = startedAtUtc.toUtc(),
+        points = UnmodifiableListView<StrokePoint>(backingPoints);
 
   final String id;
   final String layerId;
   final StrokeToolConfig tool;
   final InputSourceKind inputSource;
-  final bool hasRealPressure;
-  final bool hasRealTilt;
+  bool _hasRealPressure = false;
+  bool _hasRealTilt = false;
   final List<StrokePoint> points;
   final DateTime startedAtUtc;
   final int startTimestampUs;
+
+  bool get hasRealPressure => _hasRealPressure;
+  bool get hasRealTilt => _hasRealTilt;
 
   Stroke toStroke() {
     return Stroke(
@@ -52,9 +73,9 @@ class ActiveStrokeDraft {
       createdAtUtc: startedAtUtc,
       tool: tool,
       inputSource: inputSource,
-      hasRealPressure: hasRealPressure,
-      hasRealTilt: hasRealTilt,
-      points: points,
+      hasRealPressure: _hasRealPressure,
+      hasRealTilt: _hasRealTilt,
+      points: List<StrokePoint>.of(points),
     );
   }
 }
@@ -148,6 +169,9 @@ class CanvasEditSession {
 
   // Active pen/highlighter stroke state
   ActiveStrokeDraft? _activeDraft;
+  final List<StrokePoint> _activeDraftPoints = <StrokePoint>[];
+  int _activeDraftRevision = 0;
+  int _committedRevision = 0;
   int? _activeDraftPointerId;
 
   // Active eraser state
@@ -179,6 +203,13 @@ class CanvasEditSession {
   bool get invertedStylusErases => _invertedStylusErases;
   CanvasViewport get viewport => _viewport;
   ActiveStrokeDraft? get activeDraft => _activeDraft;
+  int get activeDraftRevision => _activeDraftRevision;
+  int get committedRevision => _committedRevision;
+  bool get isInteracting =>
+      _activeDraft != null ||
+      _isErasing ||
+      _lassoPointerId != null ||
+      _activePointers.isNotEmpty;
   CanvasPoint? get activeEraserPositionPt => _activeEraserPositionPt;
   List<CanvasPoint> get activeLassoPolygon =>
       List<CanvasPoint>.unmodifiable(_activeLassoPolygon);
@@ -207,8 +238,9 @@ class CanvasEditSession {
   void setToolMode(CanvasToolMode mode) {
     if (_toolMode == mode) return;
     _cancelActiveInteractions();
-    if (mode != CanvasToolMode.lasso) {
+    if (mode != CanvasToolMode.lasso && _selectedStrokeIds.isNotEmpty) {
       _selectedStrokeIds.clear();
+      _committedRevision++;
     }
     if (mode == CanvasToolMode.pen || mode == CanvasToolMode.highlighter) {
       _previousDrawTool = mode;
@@ -253,8 +285,175 @@ class CanvasEditSession {
     final clamped = _clampPageIndex(index, _document.pages.length);
     if (_activePageIndex == clamped) return;
     _cancelActiveInteractions();
+    _activePointers.clear();
+    _isMultiTouchNavigating = false;
     _selectedStrokeIds.clear();
     _activePageIndex = clamped;
+    _committedRevision++;
+  }
+
+  /// Updates the active page's background template or asset, pushing an undo
+  /// snapshot when it actually changes.
+  bool setActivePageBackground(PageBackground background) {
+    if (_document.pages.isEmpty) return false;
+    final current = activePage;
+    if (current.background == background) return false;
+    _pushUndo(_document);
+    _redoStack.clear();
+    final updatedPages = List<NotePage>.of(_document.pages);
+    updatedPages[_activePageIndex] = current.copyWith(background: background);
+    _document = _document.copyWith(
+      updatedAtUtc: _clock().toUtc(),
+      pages: updatedPages,
+    );
+    _isDirty = true;
+    _committedRevision++;
+    return true;
+  }
+
+  /// Applies [type] to all non-asset pages in a single undo step.
+  bool setAllPagesBackground(PageBackgroundType type) {
+    if (_document.pages.isEmpty || type == PageBackgroundType.asset) {
+      return false;
+    }
+    final nextBackground = PageBackground(type: type);
+    var changed = false;
+    final updatedPages = _document.pages.map((page) {
+      if (page.background.type == PageBackgroundType.asset) return page;
+      if (page.background == nextBackground) return page;
+      changed = true;
+      return page.copyWith(background: nextBackground);
+    }).toList(growable: false);
+    if (!changed) return false;
+    _pushUndo(_document);
+    _redoStack.clear();
+    _document = _document.copyWith(
+      updatedAtUtc: _clock().toUtc(),
+      pages: updatedPages,
+    );
+    _isDirty = true;
+    _committedRevision++;
+    return true;
+  }
+
+  /// Toggles Nebo-style auto-expanding unlimited canvas mode for the active page.
+  bool setActivePageInfinite(bool isInfinite) {
+    if (_document.pages.isEmpty) return false;
+    final current = activePage;
+    if (current.isInfinite == isInfinite) return false;
+    _pushUndo(_document);
+    _redoStack.clear();
+    final nextWidth =
+        isInfinite ? math.max(current.widthPt, 840.0) : current.widthPt;
+    final nextHeight =
+        isInfinite ? math.max(current.heightPt, 1120.0) : current.heightPt;
+    final updatedPages = List<NotePage>.of(_document.pages);
+    updatedPages[_activePageIndex] = current.copyWith(
+      isInfinite: isInfinite,
+      widthPt: nextWidth,
+      heightPt: nextHeight,
+    );
+    _document = _document.copyWith(
+      updatedAtUtc: _clock().toUtc(),
+      pages: updatedPages,
+    );
+    _isDirty = true;
+    _committedRevision++;
+    return true;
+  }
+
+  /// Expands the active infinite page in multiples of [expandChunkPt] (default
+  /// `432 = 18 * 24` to keep grid/dot/ruled lines aligned) whenever `(xPt, yPt)`
+  /// enters [triggerMarginPt] of any edge. Does not push an undo snapshot.
+  bool expandActivePageToInclude(
+    double xPt,
+    double yPt, {
+    double triggerMarginPt = 120.0,
+    double expandChunkPt = 432.0,
+  }) {
+    if (_document.pages.isEmpty) return false;
+    final page = activePage;
+    if (!page.isInfinite || expandChunkPt <= 0) return false;
+
+    var originX = page.originXPt;
+    var originY = page.originYPt;
+    var width = page.widthPt;
+    var height = page.heightPt;
+    var expanded = false;
+
+    if (xPt < originX + triggerMarginPt) {
+      final deficit = (originX + triggerMarginPt) - xPt;
+      final chunks = math.max(1, (deficit / expandChunkPt).ceil());
+      final grow = chunks * expandChunkPt;
+      originX -= grow;
+      width += grow;
+      expanded = true;
+    }
+    if (xPt > originX + width - triggerMarginPt) {
+      final deficit = xPt - (originX + width - triggerMarginPt);
+      final chunks = math.max(1, (deficit / expandChunkPt).ceil());
+      width += chunks * expandChunkPt;
+      expanded = true;
+    }
+    if (yPt < originY + triggerMarginPt) {
+      final deficit = (originY + triggerMarginPt) - yPt;
+      final chunks = math.max(1, (deficit / expandChunkPt).ceil());
+      final grow = chunks * expandChunkPt;
+      originY -= grow;
+      height += grow;
+      expanded = true;
+    }
+    if (yPt > originY + height - triggerMarginPt) {
+      final deficit = yPt - (originY + height - triggerMarginPt);
+      final chunks = math.max(1, (deficit / expandChunkPt).ceil());
+      height += chunks * expandChunkPt;
+      expanded = true;
+    }
+
+    if (!expanded) return false;
+    final updatedPages = List<NotePage>.of(_document.pages);
+    updatedPages[_activePageIndex] = page.copyWith(
+      originXPt: originX,
+      originYPt: originY,
+      widthPt: width,
+      heightPt: height,
+    );
+    _document = _document.copyWith(
+      updatedAtUtc: _clock().toUtc(),
+      pages: updatedPages,
+    );
+    _isDirty = true;
+    _committedRevision++;
+    return true;
+  }
+
+  /// Safely cancels and forgets [pointerId], releasing any draft/eraser/lasso
+  /// owned by it and clearing multi-touch navigation when no pointers remain.
+  void cancelPointer(int pointerId) {
+    _activePointers.remove(pointerId);
+    if (_activeDraftPointerId == pointerId) {
+      _activeDraft = null;
+      _activeDraftPoints.clear();
+      _activeDraftPointerId = null;
+      _activeDraftRevision++;
+    }
+    if (_eraserPointerId == pointerId) {
+      _isErasing = false;
+      _eraserPointerId = null;
+      _eraserUndoPushed = false;
+      _lastEraserPointPt = null;
+      _activeEraserPositionPt = null;
+    }
+    if (_lassoPointerId == pointerId) {
+      _isDraggingSelection = false;
+      _selectionDragUndoPushed = false;
+      _lastSelectionDragPt = null;
+      _activeLassoPolygon = <CanvasPoint>[];
+      _lassoPointerId = null;
+    }
+    if (_activePointers.isEmpty) {
+      _isMultiTouchNavigating = false;
+    }
   }
 
   void markSaved() {
@@ -262,16 +461,22 @@ class CanvasEditSession {
   }
 
   void clearSelection() {
+    final hadSelection = _selectedStrokeIds.isNotEmpty;
     _selectedStrokeIds.clear();
     _activeLassoPolygon = <CanvasPoint>[];
     _isDraggingSelection = false;
+    if (hadSelection) {
+      _committedRevision++;
+    }
   }
 
   /// Discards any in-progress uncommitted stroke draft (e.g., when a
   /// long-press radial shortcut menu opens before pointer lift).
   void cancelActiveDraft() {
     _activeDraft = null;
+    _activeDraftPoints.clear();
     _activeDraftPointerId = null;
+    _activeDraftRevision++;
   }
 
   void replaceDocument(
@@ -290,6 +495,7 @@ class CanvasEditSession {
       _redoStack.clear();
     }
     _isDirty = false;
+    _committedRevision++;
   }
 
   /// Applies a resolved [StylusAction] emitted from a supported pen button.
@@ -368,6 +574,7 @@ class CanvasEditSession {
     _activePageIndex =
         _clampPageIndex(_activePageIndex, _document.pages.length);
     _isDirty = true;
+    _committedRevision++;
     return true;
   }
 
@@ -380,6 +587,7 @@ class CanvasEditSession {
     _activePageIndex =
         _clampPageIndex(_activePageIndex, _document.pages.length);
     _isDirty = true;
+    _committedRevision++;
     return true;
   }
 
@@ -500,6 +708,9 @@ class CanvasEditSession {
     }
 
     final pagePoint = _viewport.viewportToPage(sample.x, sample.y);
+    if (activePage.isInfinite) {
+      expandActivePageToInclude(pagePoint.x, pagePoint.y);
+    }
 
     final useEraser = _toolMode == CanvasToolMode.eraser ||
         (_invertedStylusErases &&
@@ -542,17 +753,21 @@ class CanvasEditSession {
     );
 
     _activeDraftPointerId = sample.pointerId;
-    _activeDraft = ActiveStrokeDraft(
+    _activeDraftPoints
+      ..clear()
+      ..add(firstPoint);
+    _activeDraft = ActiveStrokeDraft._backed(
       id: strokeId,
       layerId: 'layer-default',
       tool: activeToolConfig,
       inputSource: sample.deviceKind,
       hasRealPressure: sample.pressure != null,
       hasRealTilt: sample.tiltRad != null,
-      points: <StrokePoint>[firstPoint],
+      backingPoints: _activeDraftPoints,
       startedAtUtc: nowUtc,
       startTimestampUs: sample.timestampUs,
     );
+    _activeDraftRevision++;
   }
 
   void _handlePointerMove(StylusPointerSample sample) {
@@ -584,6 +799,9 @@ class CanvasEditSession {
     }
 
     final pagePoint = _viewport.viewportToPage(sample.x, sample.y);
+    if (activePage.isInfinite) {
+      expandActivePageToInclude(pagePoint.x, pagePoint.y);
+    }
 
     if (_isErasing && _eraserPointerId == sample.pointerId) {
       final prev = _lastEraserPointPt ?? pagePoint;
@@ -653,17 +871,14 @@ class CanvasEditSession {
       orientationRad: sample.orientationRad,
     );
 
-    _activeDraft = ActiveStrokeDraft(
-      id: draft.id,
-      layerId: draft.layerId,
-      tool: draft.tool,
-      inputSource: draft.inputSource,
-      hasRealPressure: draft.hasRealPressure || sample.pressure != null,
-      hasRealTilt: draft.hasRealTilt || sample.tiltRad != null,
-      points: <StrokePoint>[...draft.points, nextPoint],
-      startedAtUtc: draft.startedAtUtc,
-      startTimestampUs: draft.startTimestampUs,
-    );
+    _activeDraftPoints.add(nextPoint);
+    if (sample.pressure != null) {
+      draft._hasRealPressure = true;
+    }
+    if (sample.tiltRad != null) {
+      draft._hasRealTilt = true;
+    }
+    _activeDraftRevision++;
   }
 
   void _applyEraseSegment(CanvasPoint startPt, CanvasPoint endPt) {
@@ -765,7 +980,11 @@ class CanvasEditSession {
             _selectedStrokeIds.add(stroke.id);
           }
         }
+        _committedRevision++;
       } else {
+        if (_selectedStrokeIds.isNotEmpty) {
+          _committedRevision++;
+        }
         _selectedStrokeIds.clear();
       }
       _activeLassoPolygon = <CanvasPoint>[];
@@ -785,34 +1004,15 @@ class CanvasEditSession {
   }
 
   void _handlePointerCancel(StylusPointerSample sample) {
-    _activePointers.remove(sample.pointerId);
-    if (_activeDraftPointerId == sample.pointerId) {
-      _activeDraft = null;
-      _activeDraftPointerId = null;
-    }
-    if (_eraserPointerId == sample.pointerId) {
-      _isErasing = false;
-      _eraserPointerId = null;
-      _eraserUndoPushed = false;
-      _lastEraserPointPt = null;
-      _activeEraserPositionPt = null;
-    }
-    if (_lassoPointerId == sample.pointerId) {
-      _isDraggingSelection = false;
-      _selectionDragUndoPushed = false;
-      _lastSelectionDragPt = null;
-      _activeLassoPolygon = <CanvasPoint>[];
-      _lassoPointerId = null;
-    }
-    if (_activePointers.isEmpty) {
-      _isMultiTouchNavigating = false;
-    }
+    cancelPointer(sample.pointerId);
   }
 
   void _commitDraft(ActiveStrokeDraft draft) {
     final stroke = draft.toStroke();
     _activeDraft = null;
+    _activeDraftPoints.clear();
     _activeDraftPointerId = null;
+    _activeDraftRevision++;
     _commitPageStrokes(
       <Stroke>[...activePage.strokes, stroke],
       pushUndoSnapshot: true,
@@ -836,6 +1036,7 @@ class CanvasEditSession {
       pages: updatedPages,
     );
     _isDirty = true;
+    _committedRevision++;
   }
 
   void _pushUndo(NoteDocument snapshot) {
@@ -847,7 +1048,9 @@ class CanvasEditSession {
 
   void _cancelActiveInteractions() {
     _activeDraft = null;
+    _activeDraftPoints.clear();
     _activeDraftPointerId = null;
+    _activeDraftRevision++;
     _isErasing = false;
     _eraserPointerId = null;
     _eraserUndoPushed = false;

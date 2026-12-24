@@ -12,6 +12,7 @@ Future<void> showNotedSettingsSheet({
   required BuildContext context,
   required WorkspaceController controller,
   required StylusCapabilities capabilities,
+  ValueNotifier<StylusCapabilities>? capabilitiesListenable,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -28,10 +29,22 @@ Future<void> showNotedSettingsSheet({
           return ListenableBuilder(
             listenable: controller,
             builder: (BuildContext ctx, _) {
-              return _SettingsSheetBody(
-                controller: controller,
-                capabilities: capabilities,
-                scrollController: scrollController,
+              if (capabilitiesListenable == null) {
+                return _SettingsSheetBody(
+                  controller: controller,
+                  capabilities: capabilities,
+                  scrollController: scrollController,
+                );
+              }
+              return ValueListenableBuilder<StylusCapabilities>(
+                valueListenable: capabilitiesListenable,
+                builder: (BuildContext _, StylusCapabilities liveCaps, __) {
+                  return _SettingsSheetBody(
+                    controller: controller,
+                    capabilities: liveCaps,
+                    scrollController: scrollController,
+                  );
+                },
               );
             },
           );
@@ -137,6 +150,65 @@ class _SettingsSheetBody extends StatelessWidget {
           subtitle: Text(l10n.keepAssetsWhiteSubtitle),
           value: controller.keepAssetsOnWhitePaper,
           onChanged: controller.setKeepAssetsOnWhitePaper,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          l10n.defaultCanvasModeTitle,
+          style: theme.textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 6),
+        SegmentedButton<bool>(
+          segments: <ButtonSegment<bool>>[
+            ButtonSegment<bool>(
+              value: false,
+              label: Text(l10n.canvasModePaged),
+              icon: const Icon(Icons.description_outlined, size: 18),
+            ),
+            ButtonSegment<bool>(
+              value: true,
+              label: Text(l10n.canvasModeUnlimited),
+              icon: const Icon(Icons.all_inclusive_rounded, size: 18),
+            ),
+          ],
+          selected: <bool>{controller.defaultIsInfinite},
+          onSelectionChanged: (Set<bool> next) {
+            controller.setDefaultIsInfinite(next.first);
+          },
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                l10n.defaultLayoutTitle,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+            const SizedBox(width: 12),
+            DropdownButton<PageBackgroundType>(
+              value: controller.defaultPageBackground,
+              onChanged: (PageBackgroundType? next) {
+                if (next != null) controller.setDefaultPageBackground(next);
+              },
+              items: <DropdownMenuItem<PageBackgroundType>>[
+                for (final type in const <PageBackgroundType>[
+                  PageBackgroundType.blank,
+                  PageBackgroundType.ruled,
+                  PageBackgroundType.ruledMargin,
+                  PageBackgroundType.grid,
+                  PageBackgroundType.dot,
+                  PageBackgroundType.cornell,
+                ])
+                  DropdownMenuItem<PageBackgroundType>(
+                    value: type,
+                    child: Text(
+                      l10n.pageBackgroundLabel(type),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ),
 
         const Divider(height: 28),

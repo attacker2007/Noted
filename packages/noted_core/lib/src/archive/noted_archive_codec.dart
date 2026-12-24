@@ -10,7 +10,7 @@ const String notedArchiveFormatVersion = '1.0.0';
 const int notedArchiveMajorVersion = 1;
 const String notedFileExtension = 'noted';
 const String notedMimeType = 'application/vnd.noted.archive+zip';
-const String _generatorId = 'noted_core/0.1.0-beta.2';
+const String _generatorId = 'noted_core/0.1.0-beta.3';
 
 /// Lossless `.noted` v1.0.0 ZIP-backed archive exporter and importer.
 ///

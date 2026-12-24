@@ -25,6 +25,14 @@ Future<void> main() async {
         _testHorizontalPageSwipeDetection,
     'cancelActiveDraft discards uncommitted dot without touching undo history':
         _testCancelActiveDraft,
+    'cancelPointer and selectPage prevent stuck multi-touch pan':
+        _testCancelPointerAndSelectPageReset,
+    'infinite page auto-expands in all 4 directions and round-trips losslessly':
+        _testInfinitePageExpansionAndRoundTrip,
+    'ruledMargin and cornell layouts export cleanly to PDF and PNG':
+        _testNewLayoutsExport,
+    'committedRevision tracks strokes, undo/redo, layouts, selection, and page switches':
+        _testCommittedRevisionTracking,
   };
 
   var passed = 0;
@@ -589,6 +597,281 @@ Future<void> _testCancelActiveDraft() async {
   ));
   _expect(session.activePage.strokes.isEmpty, 'no stray dot committed');
   _expect(!session.canUndo, 'undo stack untouched');
+}
+
+Future<void> _testCancelPointerAndSelectPageReset() async {
+  final now = DateTime.utc(2026, 12, 23, 1, 0, 0);
+  final doc = NoteDocument(
+    id: 'note-leak-test',
+    notebookId: 'nb-1',
+    title: 'Pointer Leak Test',
+    createdAtUtc: now,
+    updatedAtUtc: now,
+    tags: const <String>[],
+    pages: <NotePage>[
+      NotePage(
+        id: 'p1',
+        index: 0,
+        widthPt: 595.0,
+        heightPt: 842.0,
+        background: const PageBackground(type: PageBackgroundType.ruled),
+        strokes: const <Stroke>[],
+      ),
+      NotePage(
+        id: 'p2',
+        index: 1,
+        widthPt: 595.0,
+        heightPt: 842.0,
+        background: const PageBackground(type: PageBackgroundType.ruled),
+        strokes: const <Stroke>[],
+      ),
+    ],
+  );
+  final session = CanvasEditSession(document: doc);
+
+  // Two pointers land -> multi-touch navigation activates
+  session.handlePointerSample(_sample(
+    id: 1,
+    tUs: 0,
+    x: 50,
+    y: 50,
+    phase: StylusPointerPhase.down,
+    kind: InputSourceKind.touch,
+  ));
+  session.handlePointerSample(_sample(
+    id: 2,
+    tUs: 1000,
+    x: 150,
+    y: 50,
+    phase: StylusPointerPhase.down,
+    kind: InputSourceKind.touch,
+  ));
+  _expect(session.isMultiTouchNavigating, 'multi-touch nav active');
+
+  // Cancelling both pointers clears stuck nav state
+  session.cancelPointer(1);
+  _expect(session.isMultiTouchNavigating, 'still nav while pointer 2 active');
+  session.cancelPointer(2);
+  _expect(!session.isMultiTouchNavigating, 'nav cleared after last cancel');
+
+  // Drawing works immediately after cancelPointer
+  _drawLine(session, pointerId: 3, pts: <(double, double, double?)>[
+    (20, 20, null),
+    (60, 60, null),
+  ]);
+  _expect(session.activePage.strokes.length == 1, 'stroke committed after cancel');
+
+  // Switching page while pointer is active clears leaked pointers too
+  session.handlePointerSample(_sample(
+    id: 4,
+    tUs: 10000,
+    x: 10,
+    y: 10,
+    phase: StylusPointerPhase.down,
+    kind: InputSourceKind.touch,
+  ));
+  session.handlePointerSample(_sample(
+    id: 5,
+    tUs: 11000,
+    x: 90,
+    y: 10,
+    phase: StylusPointerPhase.down,
+    kind: InputSourceKind.touch,
+  ));
+  _expect(session.isMultiTouchNavigating, 'multi-touch nav active before flip');
+  session.selectPage(1);
+  _expect(!session.isMultiTouchNavigating, 'selectPage cleared multi-touch nav');
+  _expect(!session.isInteracting, 'selectPage cleared active pointers');
+}
+
+Future<void> _testInfinitePageExpansionAndRoundTrip() async {
+  final session = CanvasEditSession(document: _createEmptyNote());
+  _expect(!session.activePage.isInfinite, 'starts paged');
+  _expect(session.setActivePageInfinite(true), 'enabled infinite mode');
+  _expect(session.activePage.isInfinite, 'active page is infinite');
+
+  final startRev = session.activeDraftRevision;
+  _expect(
+    session.expandActivePageToInclude(-50.0, -40.0),
+    'expanded left and top',
+  );
+  _expect(session.activePage.originXPt < 0.0, 'negative originXPt');
+  _expect(session.activePage.originYPt < 0.0, 'negative originYPt');
+
+  final prevRight = session.activePage.originXPt + session.activePage.widthPt;
+  final prevBottom = session.activePage.originYPt + session.activePage.heightPt;
+  _expect(
+    session.expandActivePageToInclude(prevRight - 10.0, prevBottom - 10.0),
+    'expanded right and bottom',
+  );
+  _expect(
+    session.activePage.originXPt + session.activePage.widthPt > prevRight,
+    'right edge grew',
+  );
+  _expect(
+    session.activePage.originYPt + session.activePage.heightPt > prevBottom,
+    'bottom edge grew',
+  );
+
+  // Draw a stroke in negative coordinate space and confirm O(1) revision bumps
+  session.handlePointerSample(_sample(
+    id: 1,
+    tUs: 0,
+    x: -10,
+    y: -10,
+    phase: StylusPointerPhase.down,
+  ));
+  session.handlePointerSample(_sample(
+    id: 1,
+    tUs: 10000,
+    x: 40,
+    y: 40,
+    phase: StylusPointerPhase.move,
+  ));
+  _expect(session.activeDraftRevision > startRev, 'draft revision incremented');
+  session.handlePointerSample(_sample(
+    id: 1,
+    tUs: 20000,
+    x: 40,
+    y: 40,
+    phase: StylusPointerPhase.up,
+  ));
+
+  final store = MemoryNoteArchiveStore();
+  await store.saveNote(session.document);
+  final loaded = await store.loadNote(session.document.id);
+  _expect(loaded != null && loaded.note == session.document, 'infinite round-trip');
+  _expect(loaded!.note.pages.first.isInfinite, 'isInfinite persisted');
+  _expect(loaded.note.pages.first.originXPt < 0.0, 'originXPt persisted');
+
+  final pdf = const PdfNoteExporter().exportNote(loaded.note);
+  _expect(latin1.decode(pdf.bytes).startsWith('%PDF-1.4\n'), 'infinite PDF valid');
+  final png = const PngNoteExporter(defaultScale: 0.5).exportPage(loaded.note, 0);
+  _expect(ImageCodec.isPngBytes(png.bytes), 'infinite PNG valid');
+}
+
+Future<void> _testNewLayoutsExport() async {
+  final session = CanvasEditSession(document: _createEmptyNote());
+  for (final type in const <PageBackgroundType>[
+    PageBackgroundType.ruledMargin,
+    PageBackgroundType.cornell,
+  ]) {
+    _expect(
+      session.setActivePageBackground(PageBackground(type: type)),
+      'set layout ${type.name}',
+    );
+    final pdf = const PdfNoteExporter().exportNote(session.document);
+    _expect(latin1.decode(pdf.bytes).startsWith('%PDF-1.4\n'), 'PDF for ${type.name}');
+    final png = const PngNoteExporter(defaultScale: 0.5).exportPage(session.document, 0);
+    _expect(ImageCodec.isPngBytes(png.bytes), 'PNG for ${type.name}');
+  }
+}
+
+Future<void> _testCommittedRevisionTracking() async {
+  final now = DateTime.utc(2026, 12, 23, 1, 0, 0);
+  final doc = NoteDocument(
+    id: 'note-rev',
+    notebookId: 'nb-1',
+    title: 'Revision Tracking',
+    createdAtUtc: now,
+    updatedAtUtc: now,
+    tags: const <String>[],
+    pages: <NotePage>[
+      NotePage(
+        id: 'p1',
+        index: 0,
+        widthPt: 595.0,
+        heightPt: 842.0,
+        background: const PageBackground(type: PageBackgroundType.blank),
+        strokes: const <Stroke>[],
+      ),
+      NotePage(
+        id: 'p2',
+        index: 1,
+        widthPt: 595.0,
+        heightPt: 842.0,
+        background: const PageBackground(type: PageBackgroundType.ruled),
+        strokes: const <Stroke>[],
+      ),
+    ],
+  );
+  final session = CanvasEditSession(document: doc);
+  var prev = session.committedRevision;
+
+  void expectBump(String label) {
+    _expect(session.committedRevision > prev, 'committedRevision bumped on $label');
+    prev = session.committedRevision;
+  }
+
+  _drawLine(session, pointerId: 1, pts: <(double, double, double?)>[
+    (40, 40, null),
+    (60, 60, null),
+  ]);
+  expectBump('stroke commit');
+
+  _expect(session.undo(), 'undo');
+  expectBump('undo');
+
+  _expect(session.redo(), 'redo');
+  expectBump('redo');
+
+  _expect(
+    session.setActivePageBackground(
+      const PageBackground(type: PageBackgroundType.grid),
+    ),
+    'background change',
+  );
+  expectBump('setActivePageBackground');
+
+  _expect(session.setActivePageInfinite(true), 'infinite toggle');
+  expectBump('setActivePageInfinite');
+
+  // Lasso select stroke and transform
+  session.setToolMode(CanvasToolMode.lasso);
+  for (final pt in <(double, double, StylusPointerPhase)>[
+    (20, 20, StylusPointerPhase.down),
+    (90, 20, StylusPointerPhase.move),
+    (90, 90, StylusPointerPhase.move),
+    (20, 90, StylusPointerPhase.move),
+    (20, 20, StylusPointerPhase.up),
+  ]) {
+    session.handlePointerSample(
+      _sample(id: 2, tUs: 0, x: pt.$1, y: pt.$2, phase: pt.$3),
+    );
+  }
+  _expect(session.hasSelection, 'stroke selected');
+  expectBump('lasso selection');
+
+  _expect(session.recolorSelection(0xFFB91C1C), 'recolor');
+  expectBump('recolorSelection');
+
+  _expect(session.scaleSelection(1.2), 'scale');
+  expectBump('scaleSelection');
+
+  _expect(session.duplicateSelection(), 'duplicate');
+  expectBump('duplicateSelection');
+
+  _expect(session.deleteSelection(), 'delete');
+  expectBump('deleteSelection');
+
+  // Reselect then switch tool to clear selection
+  for (final pt in <(double, double, StylusPointerPhase)>[
+    (20, 20, StylusPointerPhase.down),
+    (90, 20, StylusPointerPhase.move),
+    (90, 90, StylusPointerPhase.move),
+    (20, 90, StylusPointerPhase.move),
+    (20, 20, StylusPointerPhase.up),
+  ]) {
+    session.handlePointerSample(
+      _sample(id: 3, tUs: 0, x: pt.$1, y: pt.$2, phase: pt.$3),
+    );
+  }
+  expectBump('re-select');
+  session.clearSelection();
+  expectBump('clearSelection');
+
+  session.selectPage(1);
+  expectBump('selectPage');
 }
 
 void _expect(bool condition, String message) {

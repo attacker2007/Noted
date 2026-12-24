@@ -13,14 +13,17 @@ const String pdfMimeType = 'application/pdf';
 
 /// Pure-Dart PDF 1.4 vector exporter.
 ///
-/// Renders page templates (`ruled`, `grid`, `dot`, `blank`), embedded PNG/JPEG
-/// image page backgrounds as PDF XObjects, highlighter strokes with alpha via
-/// `ExtGState`, and pen strokes (variable-width segments only when real stylus
-/// pressure is recorded).
+/// Renders page templates (`ruled`, `ruledMargin`, `cornell`, `grid`, `dot`,
+/// `blank`), embedded PNG/JPEG image page backgrounds as PDF XObjects,
+/// optional pre-rendered page backgrounds (`renderedPageBackgrounds`, e.g.
+/// rasterized PDF pages from native `PdfRenderer`/`PDFKit`), highlighter
+/// strokes with alpha via `ExtGState`, and pen strokes (variable-width segments
+/// only when real stylus pressure is recorded).
 ///
-/// Limitation: does not merge arbitrary external PDF page content streams;
-/// notes backed by imported PDF assets still preserve the original PDF inside
-/// `.noted` archives.
+/// Limitation: does not merge arbitrary external PDF vector content streams;
+/// notes backed by imported PDF assets preserve the original PDF verbatim
+/// inside `.noted` archives and embed rasterized page backgrounds when
+/// provided via `renderedPageBackgrounds`.
 class PdfNoteExporter implements NoteExporter {
   const PdfNoteExporter();
 
@@ -37,6 +40,7 @@ class PdfNoteExporter implements NoteExporter {
   ExportedPayload exportNote(
     NoteDocument note, {
     Map<String, Uint8List> assets = const <String, Uint8List>{},
+    Map<int, Uint8List> renderedPageBackgrounds = const <int, Uint8List>{},
   }) {
     if (note.pages.isEmpty) {
       throw const ArchiveFormatException('Cannot export a note with no pages.');
@@ -44,7 +48,9 @@ class PdfNoteExporter implements NoteExporter {
     final bytes = _buildPdfDocument(
       title: note.title,
       pages: note.pages,
+      pageIndices: List<int>.generate(note.pages.length, (i) => i),
       assets: assets,
+      renderedPageBackgrounds: renderedPageBackgrounds,
     );
     return ExportedPayload(
       bytes: bytes,
@@ -60,6 +66,7 @@ class PdfNoteExporter implements NoteExporter {
     NoteDocument note,
     int pageIndex, {
     Map<String, Uint8List> assets = const <String, Uint8List>{},
+    Map<int, Uint8List> renderedPageBackgrounds = const <int, Uint8List>{},
   }) {
     if (pageIndex < 0 || pageIndex >= note.pages.length) {
       throw RangeError.index(pageIndex, note.pages, 'pageIndex');
@@ -68,7 +75,9 @@ class PdfNoteExporter implements NoteExporter {
     final bytes = _buildPdfDocument(
       title: '${note.title} - Page ${pageIndex + 1}',
       pages: <NotePage>[page],
+      pageIndices: <int>[pageIndex],
       assets: assets,
+      renderedPageBackgrounds: renderedPageBackgrounds,
     );
     return ExportedPayload(
       bytes: bytes,
@@ -83,7 +92,9 @@ class PdfNoteExporter implements NoteExporter {
   Uint8List _buildPdfDocument({
     required String title,
     required List<NotePage> pages,
+    required List<int> pageIndices,
     required Map<String, Uint8List> assets,
+    required Map<int, Uint8List> renderedPageBackgrounds,
   }) {
     final objects = <_PdfObject>[];
     int reserveObject() {
@@ -96,7 +107,9 @@ class PdfNoteExporter implements NoteExporter {
     final infoId = reserveObject(); // 3
 
     final pageIds = <int>[];
-    for (final page in pages) {
+    for (var i = 0; i < pages.length; i++) {
+      final page = pages[i];
+      final origIndex = pageIndices[i];
       final pageId = reserveObject();
       final contentId = reserveObject();
       pageIds.add(pageId);
@@ -116,16 +129,20 @@ class PdfNoteExporter implements NoteExporter {
 
       registerOpacity(1.0);
 
-      // Optional embedded PNG/JPEG background XObject
+      // Optional embedded PNG/JPEG background XObject (prefer pre-rendered
+      // page image when supplied, e.g. rasterized PDF pages).
       int? imageObjId;
-      if (page.background.type == PageBackgroundType.asset &&
-          page.background.assetId != null) {
-        final assetBytes = assets[page.background.assetId!];
-        if (assetBytes != null) {
+      if (page.background.type == PageBackgroundType.asset) {
+        final preRendered = renderedPageBackgrounds[origIndex];
+        final bgBytes = preRendered ??
+            (page.background.assetId != null
+                ? assets[page.background.assetId!]
+                : null);
+        if (bgBytes != null) {
           imageObjId = _tryEmbedImageXObject(
             reserveObject: reserveObject,
             objects: objects,
-            imageBytes: assetBytes,
+            imageBytes: bgBytes,
           );
         }
       }
@@ -143,6 +160,8 @@ class PdfNoteExporter implements NoteExporter {
           final gsName = registerOpacity(stroke.tool.opacity);
           _writeStroke(
             buffer: streamBuffer,
+            originXPt: page.originXPt,
+            originYPt: page.originYPt,
             pageHeightPt: page.heightPt,
             stroke: stroke,
             gsName: gsName,
@@ -156,6 +175,8 @@ class PdfNoteExporter implements NoteExporter {
           final gsName = registerOpacity(stroke.tool.opacity);
           _writeStroke(
             buffer: streamBuffer,
+            originXPt: page.originXPt,
+            originYPt: page.originYPt,
             pageHeightPt: page.heightPt,
             stroke: stroke,
             gsName: gsName,
@@ -279,32 +300,75 @@ class PdfNoteExporter implements NoteExporter {
       return;
     }
 
+    final ox = page.originXPt;
+    final oy = page.originYPt;
     buffer.writeln('q 0.86 0.88 0.92 RG 0.7 w');
     switch (page.background.type) {
       case PageBackgroundType.ruled:
         const step = 28.0;
-        for (var y = 64.0; y < h - 28.0; y += step) {
-          final py = h - y;
+        final startY = ((oy + 28.0) / step).ceil() * step;
+        for (var wy = startY; wy < oy + h - 20.0; wy += step) {
+          final py = h - (wy - oy);
           buffer.writeln('0 ${_fmt(py)} m ${_fmt(w)} ${_fmt(py)} l S');
+        }
+
+      case PageBackgroundType.ruledMargin:
+        const step = 28.0;
+        final startY = ((oy + 28.0) / step).ceil() * step;
+        for (var wy = startY; wy < oy + h - 20.0; wy += step) {
+          final py = h - (wy - oy);
+          buffer.writeln('0 ${_fmt(py)} m ${_fmt(w)} ${_fmt(py)} l S');
+        }
+        final marginX = (72.0 - ox).clamp(0.0, w);
+        buffer.writeln('0.90 0.62 0.62 RG 0.9 w');
+        buffer.writeln('${_fmt(marginX)} 0 m ${_fmt(marginX)} ${_fmt(h)} l S');
+
+      case PageBackgroundType.cornell:
+        const step = 28.0;
+        final headerY = 76.0 - oy;
+        final summaryY = h - 100.0;
+        final cueX = (w * 0.28).clamp(96.0, 220.0);
+        final startY = ((oy + 76.0 + step) / step).ceil() * step;
+        for (var wy = startY; wy < oy + summaryY; wy += step) {
+          final py = h - (wy - oy);
+          buffer.writeln('${_fmt(cueX)} ${_fmt(py)} m ${_fmt(w)} ${_fmt(py)} l S');
+        }
+        buffer.writeln('0.70 0.75 0.83 RG 1.0 w');
+        if (headerY > 0 && headerY < h) {
+          final pHeader = h - headerY;
+          buffer.writeln('0 ${_fmt(pHeader)} m ${_fmt(w)} ${_fmt(pHeader)} l S');
+        }
+        if (summaryY > 0 && summaryY < h) {
+          final pSummary = h - summaryY;
+          buffer.writeln('0 ${_fmt(pSummary)} m ${_fmt(w)} ${_fmt(pSummary)} l S');
+          buffer.writeln(
+            '${_fmt(cueX)} ${_fmt(pSummary)} m ${_fmt(cueX)} ${_fmt(h - headerY.clamp(0.0, h))} l S',
+          );
         }
 
       case PageBackgroundType.grid:
         const step = 24.0;
-        for (var x = step; x < w; x += step) {
-          buffer.writeln('${_fmt(x)} 0 m ${_fmt(x)} ${_fmt(h)} l S');
+        final startX = (ox / step).ceil() * step;
+        final startY = (oy / step).ceil() * step;
+        for (var wx = startX; wx < ox + w; wx += step) {
+          final px = wx - ox;
+          buffer.writeln('${_fmt(px)} 0 m ${_fmt(px)} ${_fmt(h)} l S');
         }
-        for (var y = step; y < h; y += step) {
-          final py = h - y;
+        for (var wy = startY; wy < oy + h; wy += step) {
+          final py = h - (wy - oy);
           buffer.writeln('0 ${_fmt(py)} m ${_fmt(w)} ${_fmt(py)} l S');
         }
 
       case PageBackgroundType.dot:
         const step = 24.0;
+        final startX = (ox / step).ceil() * step;
+        final startY = (oy / step).ceil() * step;
         buffer.writeln('0.80 0.83 0.88 rg');
-        for (var y = step; y < h; y += step) {
-          final py = h - y;
-          for (var x = step; x < w; x += step) {
-            buffer.writeln('${_fmt(x - 0.9)} ${_fmt(py - 0.9)} 1.8 1.8 re f');
+        for (var wy = startY; wy < oy + h; wy += step) {
+          final py = h - (wy - oy);
+          for (var wx = startX; wx < ox + w; wx += step) {
+            final px = wx - ox;
+            buffer.writeln('${_fmt(px - 0.9)} ${_fmt(py - 0.9)} 1.8 1.8 re f');
           }
         }
 
@@ -317,6 +381,8 @@ class PdfNoteExporter implements NoteExporter {
 
   void _writeStroke({
     required StringBuffer buffer,
+    required double originXPt,
+    required double originYPt,
     required double pageHeightPt,
     required Stroke stroke,
     required String gsName,
@@ -339,9 +405,10 @@ class PdfNoteExporter implements NoteExporter {
         tool: stroke.tool,
         pressure: stroke.hasRealPressure ? p.pressure : null,
       );
-      final py = pageHeightPt - p.y;
+      final px = p.x - originXPt;
+      final py = pageHeightPt - (p.y - originYPt);
       buffer.writeln('${_fmt(width)} w');
-      buffer.writeln('${_fmt(p.x)} ${_fmt(py)} m ${_fmt(p.x)} ${_fmt(py)} l S');
+      buffer.writeln('${_fmt(px)} ${_fmt(py)} m ${_fmt(px)} ${_fmt(py)} l S');
       buffer.writeln('Q');
       return;
     }
@@ -356,8 +423,8 @@ class PdfNoteExporter implements NoteExporter {
         final width = computeStrokeWidthPt(tool: stroke.tool, pressure: avgP);
         buffer.writeln('${_fmt(width)} w');
         buffer.writeln(
-          '${_fmt(a.x)} ${_fmt(pageHeightPt - a.y)} m '
-          '${_fmt(bPt.x)} ${_fmt(pageHeightPt - bPt.y)} l S',
+          '${_fmt(a.x - originXPt)} ${_fmt(pageHeightPt - (a.y - originYPt))} m '
+          '${_fmt(bPt.x - originXPt)} ${_fmt(pageHeightPt - (bPt.y - originYPt))} l S',
         );
       }
       buffer.writeln('Q');
@@ -366,11 +433,11 @@ class PdfNoteExporter implements NoteExporter {
 
     buffer.writeln('${_fmt(stroke.tool.baseWidthPt)} w');
     buffer.write(
-      '${_fmt(points.first.x)} ${_fmt(pageHeightPt - points.first.y)} m',
+      '${_fmt(points.first.x - originXPt)} ${_fmt(pageHeightPt - (points.first.y - originYPt))} m',
     );
     for (var i = 1; i < points.length; i++) {
       buffer.write(
-        ' ${_fmt(points[i].x)} ${_fmt(pageHeightPt - points[i].y)} l',
+        ' ${_fmt(points[i].x - originXPt)} ${_fmt(pageHeightPt - (points[i].y - originYPt))} l',
       );
     }
     buffer.writeln(' S');

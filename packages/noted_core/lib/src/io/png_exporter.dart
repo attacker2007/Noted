@@ -34,8 +34,14 @@ class PngNoteExporter implements NoteExporter {
   ExportedPayload exportNote(
     NoteDocument note, {
     Map<String, Uint8List> assets = const <String, Uint8List>{},
+    Map<int, Uint8List> renderedPageBackgrounds = const <int, Uint8List>{},
   }) {
-    return exportPage(note, 0, assets: assets);
+    return exportPage(
+      note,
+      0,
+      assets: assets,
+      renderedPageBackgrounds: renderedPageBackgrounds,
+    );
   }
 
   /// Exports a single page (0-based [pageIndex]) to an 8-bit RGBA PNG.
@@ -44,26 +50,34 @@ class PngNoteExporter implements NoteExporter {
     int pageIndex, {
     double? scale,
     Map<String, Uint8List> assets = const <String, Uint8List>{},
+    Map<int, Uint8List> renderedPageBackgrounds = const <int, Uint8List>{},
   }) {
     if (pageIndex < 0 || pageIndex >= note.pages.length) {
       throw RangeError.index(pageIndex, note.pages, 'pageIndex');
     }
-    final effectiveScale = (scale ?? defaultScale).clamp(0.5, 4.0);
+    var effectiveScale = (scale ?? defaultScale).clamp(0.5, 4.0);
     final page = note.pages[pageIndex];
+    const maxDimensionPx = 4096.0;
+    final maxSidePt = math.max(page.widthPt, page.heightPt);
+    if (maxSidePt * effectiveScale > maxDimensionPx && maxSidePt > 0) {
+      effectiveScale = (maxDimensionPx / maxSidePt).clamp(0.1, effectiveScale);
+    }
     final width = math.max(1, (page.widthPt * effectiveScale).round());
     final height = math.max(1, (page.heightPt * effectiveScale).round());
 
     final rgba = Uint8List(width * height * 4);
     rgba.fillRange(0, rgba.length, 255); // Opaque white paper
 
-    // Composite PNG background asset if present.
+    // Composite pre-rendered or PNG background asset if present.
     var drewAssetBackground = false;
-    if (page.background.type == PageBackgroundType.asset &&
-        page.background.assetId != null) {
-      final assetBytes = assets[page.background.assetId!];
-      if (assetBytes != null && ImageCodec.isPngBytes(assetBytes)) {
+    if (page.background.type == PageBackgroundType.asset) {
+      final bgBytes = renderedPageBackgrounds[pageIndex] ??
+          (page.background.assetId != null
+              ? assets[page.background.assetId!]
+              : null);
+      if (bgBytes != null && ImageCodec.isPngBytes(bgBytes)) {
         try {
-          final bg = ImageCodec.decodePng(assetBytes);
+          final bg = ImageCodec.decodePng(bgBytes);
           _blitScaledRgba(rgba, width, height, bg);
           drewAssetBackground = true;
         } catch (_) {
@@ -79,14 +93,30 @@ class PngNoteExporter implements NoteExporter {
     // Highlighter strokes underneath pen ink (single-pass per-stroke alpha).
     for (final stroke in page.strokes) {
       if (stroke.tool.kind == StrokeToolKind.highlighter) {
-        _drawHighlighterStroke(rgba, width, height, stroke, effectiveScale);
+        _drawHighlighterStroke(
+          rgba,
+          width,
+          height,
+          stroke,
+          effectiveScale,
+          page.originXPt,
+          page.originYPt,
+        );
       }
     }
 
     // Pen strokes on top.
     for (final stroke in page.strokes) {
       if (stroke.tool.kind == StrokeToolKind.pen) {
-        _drawPenStroke(rgba, width, height, stroke, effectiveScale);
+        _drawPenStroke(
+          rgba,
+          width,
+          height,
+          stroke,
+          effectiveScale,
+          page.originXPt,
+          page.originYPt,
+        );
       }
     }
 
@@ -108,10 +138,19 @@ class PngNoteExporter implements NoteExporter {
     NoteDocument note, {
     double? scale,
     Map<String, Uint8List> assets = const <String, Uint8List>{},
+    Map<int, Uint8List> renderedPageBackgrounds = const <int, Uint8List>{},
   }) {
     final results = <ExportedPayload>[];
     for (var i = 0; i < note.pages.length; i++) {
-      results.add(exportPage(note, i, scale: scale, assets: assets));
+      results.add(
+        exportPage(
+          note,
+          i,
+          scale: scale,
+          assets: assets,
+          renderedPageBackgrounds: renderedPageBackgrounds,
+        ),
+      );
     }
     return List<ExportedPayload>.unmodifiable(results);
   }
@@ -153,14 +192,19 @@ class PngNoteExporter implements NoteExporter {
     const gb = 235;
     final lineThickness = math.max(1, (0.75 * scale).round());
 
+    final ox = page.originXPt;
+    final oy = page.originYPt;
+
     switch (page.background.type) {
       case PageBackgroundType.blank:
       case PageBackgroundType.asset:
         return;
 
       case PageBackgroundType.ruled:
-        for (var yPt = 64.0; yPt < page.heightPt - 28.0; yPt += 28.0) {
-          final py = (yPt * scale).round();
+        const step = 28.0;
+        final startY = ((oy + 28.0) / step).ceil() * step;
+        for (var wy = startY; wy < oy + page.heightPt - 20.0; wy += step) {
+          final py = ((wy - oy) * scale).round();
           for (var t = 0; t < lineThickness; t++) {
             final row = py + t;
             if (row < 0 || row >= height) continue;
@@ -170,9 +214,81 @@ class PngNoteExporter implements NoteExporter {
           }
         }
 
+      case PageBackgroundType.ruledMargin:
+        const step = 28.0;
+        final startY = ((oy + 28.0) / step).ceil() * step;
+        for (var wy = startY; wy < oy + page.heightPt - 20.0; wy += step) {
+          final py = ((wy - oy) * scale).round();
+          for (var t = 0; t < lineThickness; t++) {
+            final row = py + t;
+            if (row < 0 || row >= height) continue;
+            for (var x = 0; x < width; x++) {
+              _setRgb(rgba, (row * width + x) * 4, gr, gg, gb);
+            }
+          }
+        }
+        final marginCol = ((72.0 - ox) * scale).round();
+        for (var t = 0; t < lineThickness; t++) {
+          final col = marginCol + t;
+          if (col < 0 || col >= width) continue;
+          for (var y = 0; y < height; y++) {
+            _setRgb(rgba, (y * width + col) * 4, 230, 158, 158);
+          }
+        }
+
+      case PageBackgroundType.cornell:
+        const step = 28.0;
+        final headerY = 76.0 - oy;
+        final summaryY = page.heightPt - 100.0;
+        final cueX = (page.widthPt * 0.28).clamp(96.0, 220.0);
+        final cueCol = (cueX * scale).round().clamp(0, width - 1);
+        final startY = ((oy + 76.0 + step) / step).ceil() * step;
+        for (var wy = startY; wy < oy + summaryY; wy += step) {
+          final py = ((wy - oy) * scale).round();
+          for (var t = 0; t < lineThickness; t++) {
+            final row = py + t;
+            if (row < 0 || row >= height) continue;
+            for (var x = cueCol; x < width; x++) {
+              _setRgb(rgba, (row * width + x) * 4, gr, gg, gb);
+            }
+          }
+        }
+        final headerRow = (headerY * scale).round();
+        final summaryRow = (summaryY * scale).round();
+        if (headerRow >= 0 && headerRow < height) {
+          for (var t = 0; t < lineThickness; t++) {
+            final row = headerRow + t;
+            if (row < 0 || row >= height) continue;
+            for (var x = 0; x < width; x++) {
+              _setRgb(rgba, (row * width + x) * 4, 178, 191, 212);
+            }
+          }
+        }
+        if (summaryRow >= 0 && summaryRow < height) {
+          for (var t = 0; t < lineThickness; t++) {
+            final row = summaryRow + t;
+            if (row < 0 || row >= height) continue;
+            for (var x = 0; x < width; x++) {
+              _setRgb(rgba, (row * width + x) * 4, 178, 191, 212);
+            }
+          }
+        }
+        final yStart = math.max(0, headerRow);
+        final yEnd = math.min(height, summaryRow);
+        for (var t = 0; t < lineThickness; t++) {
+          final col = cueCol + t;
+          if (col < 0 || col >= width) continue;
+          for (var y = yStart; y < yEnd; y++) {
+            _setRgb(rgba, (y * width + col) * 4, 178, 191, 212);
+          }
+        }
+
       case PageBackgroundType.grid:
-        for (var xPt = 24.0; xPt < page.widthPt; xPt += 24.0) {
-          final px = (xPt * scale).round();
+        const step = 24.0;
+        final startX = (ox / step).ceil() * step;
+        final startY = (oy / step).ceil() * step;
+        for (var wx = startX; wx < ox + page.widthPt; wx += step) {
+          final px = ((wx - ox) * scale).round();
           for (var t = 0; t < lineThickness; t++) {
             final col = px + t;
             if (col < 0 || col >= width) continue;
@@ -181,8 +297,8 @@ class PngNoteExporter implements NoteExporter {
             }
           }
         }
-        for (var yPt = 24.0; yPt < page.heightPt; yPt += 24.0) {
-          final py = (yPt * scale).round();
+        for (var wy = startY; wy < oy + page.heightPt; wy += step) {
+          final py = ((wy - oy) * scale).round();
           for (var t = 0; t < lineThickness; t++) {
             final row = py + t;
             if (row < 0 || row >= height) continue;
@@ -193,15 +309,18 @@ class PngNoteExporter implements NoteExporter {
         }
 
       case PageBackgroundType.dot:
+        const step = 24.0;
+        final startX = (ox / step).ceil() * step;
+        final startY = (oy / step).ceil() * step;
         final radius = math.max(1.0, 1.0 * scale);
-        for (var yPt = 24.0; yPt < page.heightPt; yPt += 24.0) {
-          for (var xPt = 24.0; xPt < page.widthPt; xPt += 24.0) {
+        for (var wy = startY; wy < oy + page.heightPt; wy += step) {
+          for (var wx = startX; wx < ox + page.widthPt; wx += step) {
             _drawDisc(
               rgba,
               width,
               height,
-              xPt * scale,
-              yPt * scale,
+              (wx - ox) * scale,
+              (wy - oy) * scale,
               radius,
               gr,
               gg,
@@ -219,6 +338,8 @@ class PngNoteExporter implements NoteExporter {
     int height,
     Stroke stroke,
     double scale,
+    double originXPt,
+    double originYPt,
   ) {
     final points = stroke.points;
     if (points.isEmpty) return;
@@ -231,8 +352,8 @@ class PngNoteExporter implements NoteExporter {
     var maxX = 0.0;
     var maxY = 0.0;
     for (final p in points) {
-      final sx = p.x * scale;
-      final sy = p.y * scale;
+      final sx = (p.x - originXPt) * scale;
+      final sy = (p.y - originYPt) * scale;
       if (sx < minX) minX = sx;
       if (sy < minY) minY = sy;
       if (sx > maxX) maxX = sx;
@@ -256,10 +377,10 @@ class PngNoteExporter implements NoteExporter {
         by0,
         bw,
         bh,
-        points.first.x * scale,
-        points.first.y * scale,
-        points.first.x * scale,
-        points.first.y * scale,
+        (points.first.x - originXPt) * scale,
+        (points.first.y - originYPt) * scale,
+        (points.first.x - originXPt) * scale,
+        (points.first.y - originYPt) * scale,
         radius,
       );
     } else {
@@ -272,10 +393,10 @@ class PngNoteExporter implements NoteExporter {
           by0,
           bw,
           bh,
-          a.x * scale,
-          a.y * scale,
-          b.x * scale,
-          b.y * scale,
+          (a.x - originXPt) * scale,
+          (a.y - originYPt) * scale,
+          (b.x - originXPt) * scale,
+          (b.y - originYPt) * scale,
           radius,
         );
       }
@@ -304,6 +425,8 @@ class PngNoteExporter implements NoteExporter {
     int height,
     Stroke stroke,
     double scale,
+    double originXPt,
+    double originYPt,
   ) {
     final points = stroke.points;
     if (points.isEmpty) return;
@@ -324,8 +447,8 @@ class PngNoteExporter implements NoteExporter {
         rgba,
         width,
         height,
-        p.x * scale,
-        p.y * scale,
+        (p.x - originXPt) * scale,
+        (p.y - originYPt) * scale,
         (wPt * scale) / 2.0,
         r,
         g,
@@ -348,10 +471,10 @@ class PngNoteExporter implements NoteExporter {
         rgba,
         width,
         height,
-        a.x * scale,
-        a.y * scale,
-        bPt.x * scale,
-        bPt.y * scale,
+        (a.x - originXPt) * scale,
+        (a.y - originYPt) * scale,
+        (bPt.x - originXPt) * scale,
+        (bPt.y - originYPt) * scale,
         (wPt * scale) / 2.0,
         r,
         g,

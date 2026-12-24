@@ -17,12 +17,14 @@ class NotebookSidebar extends StatefulWidget {
     super.key,
     required this.controller,
     required this.capabilities,
+    this.capabilitiesListenable,
     this.onNoteSelected,
     this.onCloseSidebar,
   });
 
   final WorkspaceController controller;
   final StylusCapabilities capabilities;
+  final ValueNotifier<StylusCapabilities>? capabilitiesListenable;
   final VoidCallback? onNoteSelected;
   final VoidCallback? onCloseSidebar;
 
@@ -101,6 +103,7 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
                         context: context,
                         controller: controller,
                         capabilities: widget.capabilities,
+                        capabilitiesListenable: widget.capabilitiesListenable,
                       ),
                     ),
                     icon: const Icon(Icons.settings_outlined, size: 20),
@@ -226,31 +229,58 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
             if (tags.isNotEmpty)
               SizedBox(
                 height: 36,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Stack(
                   children: <Widget>[
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 6),
-                      child: ChoiceChip(
-                        label: Text(l10n.allTagsFilter),
-                        selected: controller.selectedTagFilter == null,
-                        onSelected: (_) =>
-                            controller.setSelectedTagFilter(null),
-                        visualDensity: VisualDensity.compact,
-                      ),
+                    ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 20, 0),
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 6),
+                          child: ChoiceChip(
+                            label: Text(l10n.allTagsFilter),
+                            selected: controller.selectedTagFilter == null,
+                            onSelected: (_) =>
+                                controller.setSelectedTagFilter(null),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                        for (final tag in tags)
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 6),
+                            child: ChoiceChip(
+                              label: Text(
+                                '#$tag',
+                                textDirection: TextDirection.ltr,
+                              ),
+                              selected: controller.selectedTagFilter == tag,
+                              onSelected: (bool selected) => controller
+                                  .setSelectedTagFilter(selected ? tag : null),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                      ],
                     ),
-                    for (final tag in tags)
-                      Padding(
-                        padding: const EdgeInsetsDirectional.only(end: 6),
-                        child: ChoiceChip(
-                          label: Text('#$tag'),
-                          selected: controller.selectedTagFilter == tag,
-                          onSelected: (bool selected) => controller
-                              .setSelectedTagFilter(selected ? tag : null),
-                          visualDensity: VisualDensity.compact,
+                    PositionedDirectional(
+                      top: 0,
+                      bottom: 0,
+                      end: 0,
+                      width: 20,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: AlignmentDirectional.centerStart,
+                              end: AlignmentDirectional.centerEnd,
+                              colors: <Color>[
+                                colors.sidebarBackground.withOpacity(0.0),
+                                colors.sidebarBackground,
+                              ],
+                            ),
+                          ),
                         ),
                       ),
+                    ),
                   ],
                 ),
               ),
@@ -428,6 +458,19 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
                   );
                   widget.onNoteSelected?.call();
                 },
+          secondaryTooltip: l10n.newInfiniteNoteTooltip,
+          secondaryIcon: Icons.all_inclusive_rounded,
+          onSecondaryAdd: controller.selectedNotebook == null
+              ? null
+              : () {
+                  unawaited(
+                    controller.createEmptyNote(
+                      l10n.newNoteTitle(controller.nextUntitledNoteNumber()),
+                      isInfinite: true,
+                    ),
+                  );
+                  widget.onNoteSelected?.call();
+                },
         ),
         if (notes.isEmpty)
           Padding(
@@ -484,10 +527,46 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(
-              l10n.pageAndStrokeMeta(note.pages.length, note.totalStrokeCount),
-              style:
-                  theme.textTheme.bodySmall?.copyWith(color: colors.mutedText),
+            Row(
+              children: <Widget>[
+                if (note.pages.any((NotePage p) => p.isInfinite)) ...<Widget>[
+                  Icon(
+                    Icons.all_inclusive_rounded,
+                    size: 13,
+                    color: colors.mutedText,
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                if (note.assets
+                    .any((AssetRef a) => a.mimeType == 'application/pdf')) ...<Widget>[
+                  Icon(
+                    Icons.picture_as_pdf_outlined,
+                    size: 13,
+                    color: colors.mutedText,
+                  ),
+                  const SizedBox(width: 4),
+                ] else if (note.assets.isNotEmpty) ...<Widget>[
+                  Icon(
+                    Icons.image_outlined,
+                    size: 13,
+                    color: colors.mutedText,
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                Expanded(
+                  child: Text(
+                    l10n.pageAndStrokeMeta(
+                      note.pages.length,
+                      note.totalStrokeCount,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.mutedText,
+                    ),
+                  ),
+                ),
+              ],
             ),
             if (note.tags.isNotEmpty)
               Padding(
@@ -496,6 +575,7 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
                   note.tags.map((t) => '#$t').join(' '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  textDirection: TextDirection.ltr,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.primary,
                   ),
@@ -601,6 +681,8 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
           for (final entry in trashed)
             ListTile(
               dense: true,
+              contentPadding:
+                  const EdgeInsetsDirectional.fromSTEB(10, 0, 2, 0),
               leading: const Icon(Icons.delete_outline_rounded, size: 18),
               title: Text(
                 entry.title,
@@ -609,6 +691,8 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
               ),
               subtitle: Text(
                 l10n.pageAndStrokeMeta(entry.pageCount, entry.strokeCount),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: colors.mutedText,
                 ),
@@ -617,6 +701,10 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.all(4),
+                    constraints:
+                        const BoxConstraints(minWidth: 32, minHeight: 32),
                     tooltip: l10n.actionRestore,
                     icon: const Icon(Icons.restore_from_trash_rounded, size: 18),
                     onPressed: () => unawaited(
@@ -628,6 +716,10 @@ class _NotebookSidebarState extends State<NotebookSidebar> {
                     ),
                   ),
                   IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.all(4),
+                    constraints:
+                        const BoxConstraints(minWidth: 32, minHeight: 32),
                     tooltip: l10n.actionDeletePermanently,
                     icon: const Icon(Icons.delete_forever_outlined, size: 18),
                     onPressed: () => unawaited(
@@ -874,11 +966,17 @@ class _SectionHeader extends StatelessWidget {
     required this.title,
     required this.tooltip,
     required this.onAdd,
+    this.secondaryTooltip,
+    this.secondaryIcon,
+    this.onSecondaryAdd,
   });
 
   final String title;
   final String tooltip;
   final VoidCallback? onAdd;
+  final String? secondaryTooltip;
+  final IconData? secondaryIcon;
+  final VoidCallback? onSecondaryAdd;
 
   @override
   Widget build(BuildContext context) {
@@ -898,6 +996,13 @@ class _SectionHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (secondaryIcon != null && secondaryTooltip != null)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: secondaryTooltip,
+              onPressed: onSecondaryAdd,
+              icon: Icon(secondaryIcon, size: 18),
+            ),
           IconButton(
             visualDensity: VisualDensity.compact,
             tooltip: tooltip,

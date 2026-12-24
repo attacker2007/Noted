@@ -20,6 +20,8 @@ Future<void> main() async {
         _testPdfExportWithImageBackground,
     'LocalLibraryRepository preserves imported assets across disk reload & exports':
         _testRepositoryAssetLifecycle,
+    'renderedPageBackgrounds embeds rasterized PDF backgrounds in PDF and PNG exports':
+        _testRenderedPageBackgroundsExport,
   };
 
   var passed = 0;
@@ -329,6 +331,55 @@ Future<void> _testRepositoryAssetLifecycle() async {
       dir.deleteSync(recursive: true);
     }
   }
+}
+
+Future<void> _testRenderedPageBackgroundsExport() async {
+  const pdfExporter = PdfNoteExporter();
+  const pdfImporter = PdfNoteImporter();
+  final basePdf = pdfExporter.exportNote(SampleNoteFactory.createSampleNote());
+  final imported = pdfImporter.importNote(basePdf.bytes, fileName: 'slides.pdf');
+
+  // Distinct blue rasterized page background supplied for page 0 only.
+  final renderedPage0 =
+      _makeSolidPng(width: 24, height: 34, r: 40, g: 120, b: 220);
+  final renderedMap = <int, Uint8List>{0: renderedPage0};
+
+  final exportedPdf = pdfExporter.exportNote(
+    imported.note,
+    assets: imported.assets,
+    renderedPageBackgrounds: renderedMap,
+  );
+  final pdfText = latin1.decode(exportedPdf.bytes);
+  _expect(
+    pdfText.contains('/XObject << /Im0'),
+    'PDF export embeds rasterized background XObject',
+  );
+
+  final exportedSinglePdf = pdfExporter.exportPage(
+    imported.note,
+    0,
+    assets: imported.assets,
+    renderedPageBackgrounds: renderedMap,
+  );
+  _expect(
+    latin1.decode(exportedSinglePdf.bytes).contains('/XObject << /Im0'),
+    'single-page PDF export embeds rasterized background XObject',
+  );
+
+  final exportedPng = const PngNoteExporter(defaultScale: 0.25).exportPage(
+    imported.note,
+    0,
+    assets: imported.assets,
+    renderedPageBackgrounds: renderedMap,
+  );
+  final decoded = ImageCodec.decodePng(exportedPng.bytes);
+  final idx = ((decoded.height ~/ 2) * decoded.width + (decoded.width ~/ 2)) * 4;
+  _expect(
+    decoded.rgba[idx] == 40 &&
+        decoded.rgba[idx + 1] == 120 &&
+        decoded.rgba[idx + 2] == 220,
+    'PNG export composites renderedPageBackgrounds pixels',
+  );
 }
 
 void _expect(bool condition, String message) {

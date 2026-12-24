@@ -6,8 +6,10 @@ import 'package:noted_core/noted_core.dart';
 import 'package:noted_flutter/l10n/app_localizations.dart';
 import 'package:noted_flutter/state/workspace_controller.dart';
 import 'package:noted_flutter/stylus/flutter_pointer_stylus_adapter.dart';
+import 'package:noted_flutter/stylus/native_stylus_channel_bridge.dart';
 import 'package:noted_flutter/theme/noted_theme.dart';
 import 'package:noted_flutter/ui/interactive_note_canvas.dart';
+import 'package:noted_flutter/ui/page_layout_sheet.dart';
 import 'package:noted_flutter/ui/settings_sheet.dart';
 import 'package:noted_flutter/ui/text_prompt_dialog.dart';
 
@@ -20,10 +22,12 @@ class NoteCanvasPane extends StatefulWidget {
     required this.controller,
     required this.stylusAdapter,
     required this.isTabletLayout,
+    this.stylusBridge,
   });
 
   final WorkspaceController controller;
   final FlutterPointerStylusAdapter stylusAdapter;
+  final NativeStylusChannelBridge? stylusBridge;
   final bool isTabletLayout;
 
   @override
@@ -31,17 +35,31 @@ class NoteCanvasPane extends StatefulWidget {
 }
 
 class _NoteCanvasPaneState extends State<NoteCanvasPane> {
-  StylusPointerSample? _lastSample;
+  final GlobalKey _canvasKey = GlobalKey();
+  final ValueNotifier<StylusPointerSample?> _lastSampleNotifier =
+      ValueNotifier<StylusPointerSample?>(null);
+  int _lastSampleUpdateMs = 0;
+  bool _nativePdfSupported = true;
+
+  @override
+  void dispose() {
+    _lastSampleNotifier.dispose();
+    super.dispose();
+  }
 
   void _onSampleObserved(StylusPointerSample sample) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final isBoundary = sample.phase == StylusPointerPhase.down ||
+        sample.phase == StylusPointerPhase.up ||
+        sample.phase == StylusPointerPhase.cancel;
     if (!widget.controller.showStylusProbe) {
-      _lastSample = sample;
+      _lastSampleNotifier.value = sample;
+      _lastSampleUpdateMs = nowMs;
       return;
     }
-    if (mounted) {
-      setState(() {
-        _lastSample = sample;
-      });
+    if (isBoundary || nowMs - _lastSampleUpdateMs >= 60) {
+      _lastSampleUpdateMs = nowMs;
+      _lastSampleNotifier.value = sample;
     }
   }
 
@@ -91,13 +109,27 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
     final isDarkPaper = _computeIsDarkPaper(context, session);
     final showSidebarButton =
         !widget.isTabletLayout || !controller.isSidebarOpen;
+    final isCompactBar =
+        !widget.isTabletLayout || MediaQuery.sizeOf(context).width < 520;
+    final actionPadding =
+        isCompactBar ? const EdgeInsets.all(4) : const EdgeInsets.all(8);
+    final actionConstraints = isCompactBar
+        ? const BoxConstraints(minWidth: 34, minHeight: 34)
+        : null;
+    final actionDensity =
+        isCompactBar ? VisualDensity.compact : VisualDensity.standard;
 
     return Scaffold(
       backgroundColor: colors.canvasBackdrop,
       appBar: AppBar(
         automaticallyImplyLeading: false,
+        titleSpacing: isCompactBar ? 0 : null,
+        leadingWidth: isCompactBar ? 42 : null,
         leading: showSidebarButton
             ? IconButton(
+                visualDensity: actionDensity,
+                padding: actionPadding,
+                constraints: actionConstraints,
                 tooltip: l10n.openSidebarTooltip,
                 icon: const Icon(Icons.menu_rounded),
                 onPressed: widget.isTabletLayout
@@ -107,7 +139,7 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
             : null,
         title: Row(
           children: <Widget>[
-            Flexible(
+            Expanded(
               child: Text(
                 activeNote?.title ?? l10n.appTitle,
                 maxLines: 1,
@@ -115,10 +147,11 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
               ),
             ),
             if (session != null) ...<Widget>[
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               _SaveStateBadge(
                 isSaving: controller.isSaving,
                 isDirty: session.isDirty,
+                compact: isCompactBar,
                 l10n: l10n,
               ),
             ],
@@ -127,6 +160,27 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
         actions: <Widget>[
           if (session != null)
             IconButton(
+              visualDensity: actionDensity,
+              padding: actionPadding,
+              constraints: actionConstraints,
+              tooltip: l10n.pageLayoutTooltip,
+              onPressed: () => unawaited(
+                showPageLayoutSheet(
+                  context: context,
+                  controller: controller,
+                ),
+              ),
+              icon: Icon(
+                session.activePage.isInfinite
+                    ? Icons.all_inclusive_rounded
+                    : Icons.grid_view_outlined,
+              ),
+            ),
+          if (session != null)
+            IconButton(
+              visualDensity: actionDensity,
+              padding: actionPadding,
+              constraints: actionConstraints,
               tooltip: l10n.stylusOnlyDrawTooltip,
               isSelected: session.stylusOnlyDraw,
               onPressed: () =>
@@ -139,6 +193,9 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
             ),
           if (activeNote != null)
             IconButton(
+              visualDensity: actionDensity,
+              padding: actionPadding,
+              constraints: actionConstraints,
               tooltip: l10n.actionEditTags,
               onPressed: () =>
                   unawaited(_editActiveNoteTags(context, activeNote, l10n)),
@@ -147,6 +204,8 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
           if (session != null)
             PopupMenuButton<_ExportAction>(
               tooltip: l10n.exportMenuTooltip,
+              padding: actionPadding,
+              constraints: actionConstraints,
               icon: const Icon(Icons.ios_share_rounded),
               onSelected: (_ExportAction action) {
                 switch (action) {
@@ -187,12 +246,17 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
               ],
             ),
           IconButton(
+            visualDensity: actionDensity,
+            padding: actionPadding,
+            constraints: actionConstraints,
             tooltip: l10n.settingsTooltip,
             onPressed: () => unawaited(
               showNotedSettingsSheet(
                 context: context,
                 controller: controller,
                 capabilities: widget.stylusAdapter.capabilities,
+                capabilitiesListenable:
+                    widget.stylusAdapter.capabilitiesNotifier,
               ),
             ),
             icon: const Icon(Icons.settings_outlined),
@@ -224,7 +288,10 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
                       Padding(
                         padding: const EdgeInsetsDirectional.only(end: 6),
                         child: Chip(
-                          label: Text('#$tag'),
+                          label: Text(
+                            '#$tag',
+                            textDirection: TextDirection.ltr,
+                          ),
                           visualDensity: VisualDensity.compact,
                         ),
                       ),
@@ -232,7 +299,7 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
                 ),
               ),
             ),
-          if (hasPdfBackground)
+          if (hasPdfBackground && !_nativePdfSupported)
             Container(
               width: double.infinity,
               color: theme.colorScheme.secondaryContainer,
@@ -302,13 +369,15 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
         final wide = constraints.maxWidth >= 720;
         final activeAsset = widget.controller.activePageAssetRef;
         final canvasWidget = InteractiveNoteCanvas(
+          key: _canvasKey,
           session: session,
           stylusAdapter: widget.stylusAdapter,
+          stylusBridge: widget.stylusBridge,
           isDarkPaper: isDarkPaper,
           longPressWheelEnabled: widget.controller.longPressWheelEnabled,
           onSessionChanged: widget.controller.handleActiveSessionChanged,
           onSampleObserved: _onSampleObserved,
-          onAddPage: () => unawaited(widget.controller.addPageToActiveNote()),
+          onAddPage: () => widget.controller.addPageToActiveNote(),
           onDeletePage: () => unawaited(widget.controller.deleteActivePage()),
           onMovePageEarlier: () =>
               unawaited(widget.controller.moveActivePageEarlier()),
@@ -316,6 +385,8 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
               unawaited(widget.controller.moveActivePageLater()),
           onImportFile: () =>
               unawaited(widget.controller.importFileViaPicker()),
+          onInsertImagePage: () =>
+              unawaited(widget.controller.insertImagePageViaPicker()),
           onSelectColor: widget.controller.setActiveColor,
           onSelectTool: widget.controller.setToolMode,
           onRecolorSelection: widget.controller.recolorSelection,
@@ -331,6 +402,15 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
           backgroundAssetId: activeAsset?.id,
           backgroundAssetMimeType: activeAsset?.mimeType,
           backgroundAssetBytes: widget.controller.activePageAssetBytes,
+          backgroundAssetPageIndex: session.activePage.background.assetPageIndex,
+          quickPickerRequestId: widget.controller.quickPickerRequestId,
+          onPdfRenderAvailabilityChanged: (bool supported) {
+            if (mounted && _nativePdfSupported != supported) {
+              setState(() {
+                _nativePdfSupported = supported;
+              });
+            }
+          },
         );
 
         if (!widget.controller.showStylusProbe) {
@@ -338,8 +418,10 @@ class _NoteCanvasPaneState extends State<NoteCanvasPane> {
         }
 
         final probe = _StylusProbePanel(
-          capabilities: widget.stylusAdapter.capabilities,
-          lastSample: _lastSample,
+          capabilitiesListenable: widget.stylusAdapter.capabilitiesNotifier,
+          lastSampleListenable: _lastSampleNotifier,
+          lastButtonDebugListenable: widget.stylusAdapter.lastButtonEventDebug,
+          onClose: widget.controller.toggleStylusProbe,
           l10n: l10n,
           colors: colors,
         );
@@ -373,10 +455,12 @@ class _SaveStateBadge extends StatelessWidget {
     required this.isSaving,
     required this.isDirty,
     required this.l10n,
+    this.compact = false,
   });
 
   final bool isSaving;
   final bool isDirty;
+  final bool compact;
   final AppLocalizations l10n;
 
   @override
@@ -400,6 +484,21 @@ class _SaveStateBadge extends StatelessWidget {
       text = l10n.savedBadge;
       bg = colors.statusSuccessSurface;
       fg = colors.statusSuccessForeground;
+    }
+
+    if (compact) {
+      return Tooltip(
+        message: text,
+        child: Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: fg,
+            shape: BoxShape.circle,
+            border: Border.all(color: bg, width: 2),
+          ),
+        ),
+      );
     }
 
     return Container(
@@ -448,10 +547,13 @@ class _CanvasToolbar extends StatelessWidget {
     return Container(
       width: double.infinity,
       color: colors.sidebarBackground,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Stack(
+        children: <Widget>[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsetsDirectional.fromSTEB(10, 0, 24, 0),
+            child: Row(
           children: <Widget>[
             _ModeButton(
               icon: Icons.edit_outlined,
@@ -582,6 +684,28 @@ class _CanvasToolbar extends StatelessWidget {
           ],
         ),
       ),
+          PositionedDirectional(
+            top: 0,
+            bottom: 0,
+            end: 0,
+            width: 24,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: AlignmentDirectional.centerStart,
+                    end: AlignmentDirectional.centerEnd,
+                    colors: <Color>[
+                      colors.sidebarBackground.withOpacity(0.0),
+                      colors.sidebarBackground,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -669,6 +793,9 @@ class _StatusBanner extends StatelessWidget {
           data.title ?? '',
           data.pageCount ?? 0,
         ),
+      StatusBannerKind.insertedImagePage => l10n.insertedImagePageSummary(
+          data.title ?? '',
+        ),
       StatusBannerKind.trashed => l10n.statusMovedToTrash,
       StatusBannerKind.restored => l10n.statusRestoredFromTrash,
       StatusBannerKind.deletedPermanently => l10n.statusDeletedPermanently,
@@ -711,152 +838,221 @@ class _StatusBanner extends StatelessWidget {
 
 class _StylusProbePanel extends StatelessWidget {
   const _StylusProbePanel({
-    required this.capabilities,
-    required this.lastSample,
+    required this.capabilitiesListenable,
+    required this.lastSampleListenable,
+    required this.lastButtonDebugListenable,
+    required this.onClose,
     required this.l10n,
     required this.colors,
   });
 
-  final StylusCapabilities capabilities;
-  final StylusPointerSample? lastSample;
+  final ValueNotifier<StylusCapabilities> capabilitiesListenable;
+  final ValueNotifier<StylusPointerSample?> lastSampleListenable;
+  final ValueNotifier<String?> lastButtonDebugListenable;
+  final VoidCallback onClose;
   final AppLocalizations l10n;
   final NotedColors colors;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final startAlign = isRtl ? TextAlign.right : TextAlign.left;
     return Material(
       color: colors.sidebarBackground,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: <Widget>[
-          Text(
-            l10n.stylusProbeTitle,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
+      child: DefaultTextStyle.merge(
+        textAlign: startAlign,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  l10n.stylusProbeTitle,
+                  textAlign: startAlign,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: l10n.closeProbeTooltip,
+                onPressed: onClose,
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           Text(
             l10n.lastSampleSectionTitle,
+            textAlign: startAlign,
             style: theme.textTheme.labelMedium?.copyWith(
               color: colors.mutedText,
             ),
           ),
           const SizedBox(height: 6),
-          if (lastSample == null)
-            Text(
-              l10n.noPointerSampleYet,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.mutedText,
-              ),
-            )
-          else ...<Widget>[
-            Text(
-              '${l10n.sampleDeviceLabel(lastSample!.deviceKind)} · ${lastSample!.phase.name}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              l10n.sampleCoordsLabel(lastSample!.x, lastSample!.y),
-              style: theme.textTheme.bodySmall,
-            ),
-            Text(
-              l10n.samplePressureLabel(lastSample!.pressure),
-              style: theme.textTheme.bodySmall,
-            ),
-            Text(
-              l10n.sampleButtonsLabel(lastSample!.pressedButtons),
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
+          ValueListenableBuilder<StylusPointerSample?>(
+            valueListenable: lastSampleListenable,
+            builder: (BuildContext _, StylusPointerSample? lastSample, __) {
+              if (lastSample == null) {
+                return Text(
+                  l10n.noPointerSampleYet,
+                  textAlign: startAlign,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.mutedText,
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    '${l10n.sampleDeviceLabel(lastSample.deviceKind)} · ${lastSample.phase.name}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    l10n.sampleCoordsLabel(lastSample.x, lastSample.y),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  Text(
+                    l10n.samplePressureLabel(lastSample.pressure),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  Text(
+                    l10n.sampleTiltLabel(lastSample.tiltRad),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  Text(
+                    l10n.sampleOrientationLabel(lastSample.orientationRad),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  Text(
+                    l10n.sampleButtonsLabel(lastSample.pressedButtons),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 6),
+          ValueListenableBuilder<String?>(
+            valueListenable: lastButtonDebugListenable,
+            builder: (BuildContext _, String? debugText, __) {
+              return Text(
+                '${l10n.lastButtonEventLabel} ${debugText ?? l10n.noButtonEventYet}',
+                textAlign: startAlign,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: debugText != null
+                      ? colors.statusSupported
+                      : colors.mutedText,
+                ),
+              );
+            },
+          ),
           const SizedBox(height: 16),
           Divider(height: 1, color: colors.subtleDivider),
           const SizedBox(height: 12),
           Text(
             l10n.capabilitiesSectionTitle,
+            textAlign: startAlign,
             style: theme.textTheme.labelMedium?.copyWith(
               color: colors.mutedText,
             ),
           ),
           const SizedBox(height: 8),
-          _CapabilityRow(
-            label: l10n.capStylusDistinction,
-            status: capabilities.stylusDistinction,
-            l10n: l10n,
-            colors: colors,
+          ValueListenableBuilder<StylusCapabilities>(
+            valueListenable: capabilitiesListenable,
+            builder: (BuildContext _, StylusCapabilities capabilities, __) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _CapabilityRow(
+                    label: l10n.capStylusDistinction,
+                    status: capabilities.stylusDistinction,
+                    l10n: l10n,
+                    colors: colors,
+                  ),
+                  _CapabilityRow(
+                    label: l10n.capHover,
+                    status: capabilities.hover,
+                    l10n: l10n,
+                    colors: colors,
+                  ),
+                  _CapabilityRow(
+                    label: l10n.capPressure,
+                    status: capabilities.pressure,
+                    l10n: l10n,
+                    colors: colors,
+                  ),
+                  _CapabilityRow(
+                    label: l10n.capTilt,
+                    status: capabilities.tilt,
+                    l10n: l10n,
+                    colors: colors,
+                  ),
+                  _CapabilityRow(
+                    label: l10n.capPalmRejection,
+                    status: capabilities.hardwarePalmRejection,
+                    l10n: l10n,
+                    colors: colors,
+                  ),
+                  _CapabilityRow(
+                    label: l10n.capPrimaryButton,
+                    status: capabilities.primaryButton,
+                    l10n: l10n,
+                    colors: colors,
+                  ),
+                  _CapabilityRow(
+                    label: l10n.capSecondaryButton,
+                    status: capabilities.secondaryButton,
+                    l10n: l10n,
+                    colors: colors,
+                  ),
+                  _CapabilityRow(
+                    label: l10n.capPencilGestures,
+                    status: capabilities.pencilDoubleTap,
+                    l10n: l10n,
+                    colors: colors,
+                  ),
+                  _CapabilityRow(
+                    label: l10n.capPredictedPoints,
+                    status: capabilities.predictedPoints,
+                    l10n: l10n,
+                    colors: colors,
+                  ),
+                  const SizedBox(height: 16),
+                  Divider(height: 1, color: colors.subtleDivider),
+                  const SizedBox(height: 12),
+                  Text(
+                    l10n.limitationsSectionTitle,
+                    textAlign: startAlign,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colors.mutedText,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final limitation in capabilities.limitations)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        '• ${l10n.limitationLabel(limitation)}',
+                        textAlign: startAlign,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.mutedText,
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
-          _CapabilityRow(
-            label: l10n.capHover,
-            status: capabilities.hover,
-            l10n: l10n,
-            colors: colors,
-          ),
-          _CapabilityRow(
-            label: l10n.capPressure,
-            status: capabilities.pressure,
-            l10n: l10n,
-            colors: colors,
-          ),
-          _CapabilityRow(
-            label: l10n.capTilt,
-            status: capabilities.tilt,
-            l10n: l10n,
-            colors: colors,
-          ),
-          _CapabilityRow(
-            label: l10n.capPalmRejection,
-            status: capabilities.hardwarePalmRejection,
-            l10n: l10n,
-            colors: colors,
-          ),
-          _CapabilityRow(
-            label: l10n.capPrimaryButton,
-            status: capabilities.primaryButton,
-            l10n: l10n,
-            colors: colors,
-          ),
-          _CapabilityRow(
-            label: l10n.capSecondaryButton,
-            status: capabilities.secondaryButton,
-            l10n: l10n,
-            colors: colors,
-          ),
-          _CapabilityRow(
-            label: l10n.capPencilGestures,
-            status: capabilities.pencilDoubleTap,
-            l10n: l10n,
-            colors: colors,
-          ),
-          _CapabilityRow(
-            label: l10n.capPredictedPoints,
-            status: capabilities.predictedPoints,
-            l10n: l10n,
-            colors: colors,
-          ),
-          const SizedBox(height: 16),
-          Divider(height: 1, color: colors.subtleDivider),
-          const SizedBox(height: 12),
-          Text(
-            l10n.limitationsSectionTitle,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: colors.mutedText,
-            ),
-          ),
-          const SizedBox(height: 8),
-          for (final limitation in capabilities.limitations)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                '• ${l10n.limitationLabel(limitation)}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colors.mutedText,
-                ),
-              ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

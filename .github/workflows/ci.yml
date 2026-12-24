@@ -66,6 +66,7 @@ jobs:
         working-directory: apps/noted_flutter
         run: |
           flutter create --platforms=ios --org io.github.attacker2007 .
+          dart tool/configure_ios_project.dart
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test

@@ -101,6 +101,8 @@ class CanvasViewport {
     required double viewportHeight,
     required double pageWidthPt,
     required double pageHeightPt,
+    double originXPt = 0.0,
+    double originYPt = 0.0,
     double padding = 24.0,
     double minScale = defaultMinScale,
     double maxScale = defaultMaxScale,
@@ -115,8 +117,10 @@ class CanvasViewport {
     final availableH = math.max(1.0, viewportHeight - padding * 2);
     final rawScale = math.min(availableW / pageWidthPt, availableH / pageHeightPt);
     final clampedScale = rawScale.clamp(minScale, maxScale);
-    final offsetX = (viewportWidth - pageWidthPt * clampedScale) / 2.0;
-    final offsetY = (viewportHeight - pageHeightPt * clampedScale) / 2.0;
+    final offsetX =
+        (viewportWidth - pageWidthPt * clampedScale) / 2.0 - originXPt * clampedScale;
+    final offsetY =
+        (viewportHeight - pageHeightPt * clampedScale) / 2.0 - originYPt * clampedScale;
     return CanvasViewport(
       scale: clampedScale,
       offsetX: offsetX,

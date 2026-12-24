@@ -32,8 +32,10 @@ enum StrokeToolKind {
 enum PageBackgroundType {
   blank,
   ruled,
+  ruledMargin,
   grid,
   dot,
+  cornell,
   asset;
 
   static PageBackgroundType fromJsonValue(String value) {
@@ -276,6 +278,9 @@ class NotePage {
     required this.heightPt,
     required this.background,
     required List<Stroke> strokes,
+    this.isInfinite = false,
+    this.originXPt = 0.0,
+    this.originYPt = 0.0,
   }) : strokes = List<Stroke>.unmodifiable(strokes);
 
   final String id;
@@ -284,18 +289,29 @@ class NotePage {
   final double heightPt;
   final PageBackground background;
   final List<Stroke> strokes;
+  final bool isInfinite;
+  final double originXPt;
+  final double originYPt;
 
   NotePage copyWith({
+    double? widthPt,
+    double? heightPt,
     PageBackground? background,
     List<Stroke>? strokes,
+    bool? isInfinite,
+    double? originXPt,
+    double? originYPt,
   }) {
     return NotePage(
       id: id,
       index: index,
-      widthPt: widthPt,
-      heightPt: heightPt,
+      widthPt: widthPt ?? this.widthPt,
+      heightPt: heightPt ?? this.heightPt,
       background: background ?? this.background,
       strokes: strokes ?? this.strokes,
+      isInfinite: isInfinite ?? this.isInfinite,
+      originXPt: originXPt ?? this.originXPt,
+      originYPt: originYPt ?? this.originYPt,
     );
   }
 
@@ -306,6 +322,9 @@ class NotePage {
         'heightPt': heightPt,
         'background': background.toJson(),
         'strokesFile': 'pages/$id.json',
+        if (isInfinite) 'isInfinite': true,
+        if (originXPt != 0.0) 'originXPt': originXPt,
+        if (originYPt != 0.0) 'originYPt': originYPt,
       };
 
   Map<String, Object?> toStrokesJson() => <String, Object?>{
@@ -326,6 +345,10 @@ class NotePage {
       );
     }
     final rawStrokes = _readList(strokesPayload, 'strokes');
+    final isInfiniteRaw = descriptor['isInfinite'];
+    final isInfinite = isInfiniteRaw is bool ? isInfiniteRaw : false;
+    final originXPt = _readNullableDouble(descriptor, 'originXPt') ?? 0.0;
+    final originYPt = _readNullableDouble(descriptor, 'originYPt') ?? 0.0;
     return NotePage(
       id: id,
       index: _readInt(descriptor, 'index'),
@@ -335,6 +358,9 @@ class NotePage {
       strokes: rawStrokes
           .map((item) => Stroke.fromJson(_asJsonMap(item, 'strokes[]')))
           .toList(growable: false),
+      isInfinite: isInfinite,
+      originXPt: originXPt,
+      originYPt: originYPt,
     );
   }
 
@@ -347,6 +373,9 @@ class NotePage {
             widthPt == other.widthPt &&
             heightPt == other.heightPt &&
             background == other.background &&
+            isInfinite == other.isInfinite &&
+            originXPt == other.originXPt &&
+            originYPt == other.originYPt &&
             _listEquals(strokes, other.strokes);
   }
 
@@ -357,6 +386,9 @@ class NotePage {
         widthPt,
         heightPt,
         background,
+        isInfinite,
+        originXPt,
+        originYPt,
         Object.hashAll(strokes),
       );
 }

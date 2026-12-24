@@ -3,6 +3,33 @@
 All notable changes to Noted are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.0-beta.3] - 2026-12-24
+
+**Final preview beta** ahead of `v0.1.0`, completing native Android/iOS bridges, page templates, unlimited canvas mode, high-DPI/vector annotated PDF & PNG export, keyboard shortcuts, and full desktop/mobile/RTL UI polish.
+
+### Added
+- **Native Android & iOS stylus & PDF bridges** ([configure_android_project.dart](apps/noted_flutter/tool/configure_android_project.dart), [configure_ios_project.dart](apps/noted_flutter/tool/configure_ios_project.dart)):
+  - Android: `MotionEventPredictor` predicted points, coalesced historical samples, unbuffered dispatch, 120Hz+ refresh rate request, stylus barrel buttons, OS palm cancellation, real tilt/orientation, and `PdfRenderer` page inspection/rasterization with configurable `maxDimension`.
+  - iOS / iPadOS: coalesced & predicted touches, `UIPencilInteraction` double-tap/squeeze, `UIHoverGestureRecognizer`, hardware palm cancellation, `PDFKit` page inspection/rasterization, and **lossless native vector `exportAnnotatedPdf`** preserving original PDF text/graphics underneath vector ink strokes.
+- **Page templates & Nebo-style unlimited canvas**: `Blank`, `Ruled`, `Ruled + margin`, `Grid`, `Dot grid`, and `Cornell` layouts (RTL-aware), `Apply to all pages`, `Save as default`, and auto-expanding unlimited pages persisted losslessly in `.noted` archives and exported to PDF/PNG.
+- **Insert image page into existing notes**: append PNG/JPEG pages directly from the Page Layout sheet or bottom page controls via `insertImagePageViaPicker()`.
+- **Annotated PDF & JPEG export backgrounds**: high-DPI (`3072px`) rasterized PDF backgrounds on Android and Flutter JPEG-to-PNG transcoding via `renderedPageBackgrounds`.
+- **Persisted app settings**: `AppSettings` (`settings.json` atomic writes) restores theme, language, paper mode, default page layout/mode, pen/highlighter colors & widths, eraser settings, stylus button bindings, and last selected notebook/note across all mutations.
+- **Hardware keyboard shortcuts**: `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`, `Ctrl/Cmd+S`, `Delete`/`Backspace` (selection), and `Escape` (clear selection).
+- **Web & Flutter 3.24+ compatibility**: `file_picker: ^11.0.3`, `.withOpacity(...)` compatibility, and conditional `dart:io` imports.
+
+### Fixed
+- **Immediate canvas repaint & refit**: added `CanvasEditSession.committedRevision` so Undo, Redo, layout template switches, Unlimited toggle, selection transforms, and page switches repaint immediately without touching the canvas again.
+- **Kotlin cache size check**: changed `cachedFile.length().toInt() != pdfBytes.size` to `Long` comparison.
+- **Responsive, RTL & UI polish**: fixed compact phone AppBar overflow (tooltipped save-state dot), prevented bottom page/zoom pill overlap with compact `< 1 / 2 > ⋮` menu, fixed RTL double-mirroring of Material rounded chevrons/arrows, fixed BiDi `#tag` ordering in RTL, added trailing-edge scroll fade overlays on the toolbar and tag filter chips, widened desktop sidebar (`292px`), fixed singular/plural grammar (`1 page · 0 strokes` and Arabic forms), shortened Edit tags dialog label, and ensured consistent start alignment inside the Stylus Input Probe panel.
+- **Long-press radial quick wheel**: swipe-and-release mode with hold progress ring, drift tolerance, and stray-dot cancellation.
+- **Live stylus capabilities in Settings**: sidebar Settings shortcut now passes live `capabilitiesNotifier`.
+
+### Verified
+- `noted_core`: `dart analyze` (0 issues) + 5 test suites (44/44 passed).
+- `noted_flutter`: `flutter analyze` (0 issues) + widget/unit tests (9/9 passed).
+- Live browser UI test across `1280x800` Light/Dark/Arabic RTL and `390x844` Light/Dark (0 console errors).
+
 ## [0.1.0-beta.2] - 2026-12-22
 
 UX polish, crash fixes, native file picker, auto-save, and Nebo-style dark-mode ink.

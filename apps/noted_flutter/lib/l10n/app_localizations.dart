@@ -28,10 +28,12 @@ class AppLocalizations {
   String _t(String en, String ar) => _isArabic ? ar : en;
 
   String get appTitle => _t('Noted', 'نوتد');
-  String get milestoneBadge => _t('v0.1.0-beta.2', 'v0.1.0-beta.2');
+  String get milestoneBadge => _t('v0.1.0-beta.3', 'v0.1.0-beta.3');
   String get notebooksHeader => _t('Notebooks', 'الدفاتر');
   String get notesHeader => _t('Notes', 'الملاحظات');
   String get newNoteTooltip => _t('New empty note', 'ملاحظة فارغة جديدة');
+  String get newInfiniteNoteTooltip =>
+      _t('New unlimited canvas', 'لوحة غير محدودة جديدة');
   String get newNotebookTooltip => _t('New notebook', 'دفتر جديد');
   String get openSidebarTooltip => _t('Show sidebar', 'إظهار القائمة');
   String get closeSidebarTooltip => _t('Hide sidebar', 'إخفاء القائمة');
@@ -52,8 +54,8 @@ class AppLocalizations {
   String get longPressWheelTitle =>
       _t('Long-press quick wheel', 'عجلة الاختصارات بالضغط المطوّل');
   String get longPressWheelSubtitle => _t(
-        'Hold still on the canvas to change ink color, tools, or import.',
-        'اضغط مطولاً على اللوحة لتغيير اللون أو الأداة أو الاستيراد.',
+        'Hold still to open the wheel, swipe to an action, and release.',
+        'اضغط مطولاً لفتح العجلة، اسحب نحو الإجراء، ثم ارفع القلم.',
       );
   String get invertedStylusTitle =>
       _t('Inverted stylus erases', 'قلب القلم للممحاة');
@@ -71,10 +73,54 @@ class AppLocalizations {
       );
   String get keepAssetsWhiteTitle =>
       _t('Keep PDFs & images on white paper', 'إبقاء PDF والصور على ورق أبيض');
-  String get keepAssetsWhiteSubtitle => _t(
+  String get keepAssetsWhiteSubtitle =>
+      _t(
         'Prevents dark-mode inversion on imported documents.',
         'يمنع عكس ألوان المستندات المستوردة في الوضع الداكن.',
       );
+  String get defaultLayoutTitle =>
+      _t('Default page layout', 'تخطيط الصفحة الافتراضي');
+  String get defaultCanvasModeTitle =>
+      _t('Default canvas mode', 'وضع اللوحة الافتراضي');
+  String get canvasModePaged => _t('Paged', 'صفحات');
+  String get canvasModeUnlimited => _t('Unlimited', 'غير محدود');
+  String get pageLayoutTooltip => _t('Page layout', 'تخطيط الصفحة');
+  String get pageLayoutSheetTitle => _t('Page layout', 'تخطيط الصفحة');
+  String get pageLayoutCanvasModeSection =>
+      _t('Canvas mode', 'وضع اللوحة');
+  String get pageLayoutUnlimitedHint => _t(
+        'Expands automatically as you draw near any edge.',
+        'تتمدد اللوحة تلقائياً عند الرسم بالقرب من أي حافة.',
+      );
+  String get pageLayoutApplyAll =>
+      _t('Apply to all pages', 'تطبيق على جميع الصفحات');
+  String get pageLayoutSaveDefault =>
+      _t('Save as default', 'حفظ كافتراضي');
+  String get pageLayoutAssetLocked => _t(
+        'Imported PDF/image pages keep their original background.',
+        'تحافظ صفحات PDF والصور المستوردة على خلفيتها الأصلية.',
+      );
+  String pageBackgroundLabel(PageBackgroundType type) {
+    return switch (type) {
+      PageBackgroundType.blank => _t('Blank', 'فارغ'),
+      PageBackgroundType.ruled => _t('Ruled', 'مسطّر'),
+      PageBackgroundType.ruledMargin => _t('Ruled + margin', 'مسطّر مع هامش'),
+      PageBackgroundType.grid => _t('Grid', 'مربعات'),
+      PageBackgroundType.dot => _t('Dot grid', 'نقطي'),
+      PageBackgroundType.cornell => _t('Cornell', 'كورنيل'),
+      PageBackgroundType.asset => _t('Imported', 'مستورد'),
+    };
+  }
+  String get unlimitedCanvasBadge => _t('Unlimited', 'غير محدود');
+  String get fitCanvasTooltip => _t('Fit canvas', 'ملاءمة اللوحة');
+  String get addAndFlipNextPageTooltip =>
+      _t('Add & go to next page', 'إضافة والانتقال للصفحة التالية');
+  String get lastButtonEventLabel =>
+      _t('Last button:', 'آخر زر:');
+  String get noButtonEventYet =>
+      _t('None received yet', 'لم يُلتقط بعد');
+  String get closeProbeTooltip =>
+      _t('Close diagnostics', 'إغلاق التشخيص');
   String get themeSystem => _t('System', 'النظام');
   String get themeLight => _t('Light', 'فاتح');
   String get themeDark => _t('Dark', 'داكن');
@@ -90,6 +136,8 @@ class AppLocalizations {
   String get quickMenuClose => _t('Close', 'إغلاق');
   String get quickMenuImport => _t('Import', 'استيراد');
   String get quickMenuAddPage => _t('Add page', 'صفحة جديدة');
+  String get quickMenuColorLabel => _t('Color', 'لون');
+  String get quickMenuReleaseToRun => _t('Swipe & release', 'اسحب وأفلت');
   String get toggleThemeTooltip => _t('Switch theme', 'تبديل السمة');
   String get toggleLocaleTooltip => _t('Switch language', 'تغيير اللغة');
   String get retryAction => _t('Retry', 'إعادة المحاولة');
@@ -113,10 +161,27 @@ class AppLocalizations {
   String newNotebookTitle(int number) => _t('Notebook $number', 'دفتر $number');
   String get restoredNotebookDefaultName => _t('Restored', 'المستعادة');
 
-  String pageAndStrokeMeta(int pages, int strokes) => _t(
-        '$pages pages · $strokes strokes',
-        '$pages صفحات · $strokes خطوط',
-      );
+  String pageAndStrokeMeta(int pages, int strokes) {
+    if (_isArabic) {
+      final pageWord = switch (pages) {
+        1 => 'صفحة واحدة',
+        2 => 'صفحتان',
+        >= 3 && <= 10 => '$pages صفحات',
+        _ => '$pages صفحة',
+      };
+      final strokeWord = switch (strokes) {
+        0 => '0 خطوط',
+        1 => 'خط واحد',
+        2 => 'خطان',
+        >= 3 && <= 10 => '$strokes خطوط',
+        _ => '$strokes خطاً',
+      };
+      return '$pageWord · $strokeWord';
+    }
+    final pageWord = pages == 1 ? '1 page' : '$pages pages';
+    final strokeWord = strokes == 1 ? '1 stroke' : '$strokes strokes';
+    return '$pageWord · $strokeWord';
+  }
 
   // Search, tags, and trash organization
   String get searchPlaceholder =>
@@ -149,7 +214,7 @@ class AppLocalizations {
   String get dialogMoveNoteTitle => _t('Move note to…', 'نقل الملاحظة إلى…');
   String get dialogTitleLabel => _t('Title', 'العنوان');
   String get dialogTagsHint =>
-      _t('Comma-separated tags (e.g. lecture, exam)', 'وسوم مفصولة بفواصل');
+      _t('Tags, separated by commas', 'وسوم مفصولة بفواصل');
   String get dialogSave => _t('Save', 'حفظ');
   String get dialogCancel => _t('Cancel', 'إلغاء');
   String get dialogConfirmDeleteTitle =>
@@ -190,8 +255,8 @@ class AppLocalizations {
   String get penButtonsSectionTitle =>
       _t('Pen Button Actions', 'إجراءات أزرار القلم');
   String get penButtonsFallbackNote => _t(
-        'Bindings activate only when the active platform driver guarantees support. Unsupported or unknown actions remain accessible from the toolbar.',
-        'تعمل الاختصارات فقط عندما يضمن تعريف المنصة دعمها. تظل الإجراءات غير المدعومة أو غير المعروفة متاحة عبر شريط الأدوات.',
+        'Supports standard Android stylus buttons and Xiaomi Smart Pen (Page Down / Page Up) on Xiaomi Pad 6. Bindings activate immediately once an event is received.',
+        'يدعم أزرار أقلام Android القياسية وقلم Xiaomi Smart Pen (Page Down / Page Up) على Xiaomi Pad 6. تعمل الاختصارات فور وصول الحدث.',
       );
   String stylusButtonLabel(StylusButton button) {
     return switch (button) {
@@ -222,6 +287,9 @@ class AppLocalizations {
   String get toolExportPngTooltip =>
       _t('Export current page as PNG image', 'تصدير الصفحة الحالية كصورة PNG');
   String get actionImportFile => _t('Import file', 'استيراد ملف');
+  String get actionInsertImagePage =>
+      _t('Insert image page', 'إدراج صفحة صورة');
+  String get pageActionsMenuTooltip => _t('Page options', 'خيارات الصفحة');
   String get dialogImportFileTitle =>
       _t('Import PDF, image, or .noted', 'استيراد PDF أو صورة أو ‎.noted');
   String get dialogImportFileHint => _t(
@@ -234,16 +302,19 @@ class AppLocalizations {
         'تعذّرت قراءة محتوى الملف المحدد.',
       );
   String get pdfBackgroundNotice => _t(
-        'Original PDF is preserved verbatim inside .noted. Native PDF page preview requires platform PDFKit/PdfRenderer (planned).',
-        'تم حفظ ملف PDF الأصلي بالكامل داخل ‎.noted. معاينة صفحات PDF تتطلب PDFKit/PdfRenderer الأصلي (مخطط له).',
+        'Original PDF is preserved verbatim inside .noted. Native PDF page preview is available on Android and iOS.',
+        'تم حفظ ملف PDF الأصلي بالكامل داخل ‎.noted. معاينة صفحات PDF الأصلية متاحة على Android وiOS.',
       );
   String exportedFileSummary(String formatLabel, int bytes, String path) => _t(
         'Exported $formatLabel · $bytes bytes → $path',
         'تم تصدير $formatLabel · $bytes بايت ← $path',
       );
-  String importedFileSummary(String title, int pages) => _t(
-        'Imported "$title" · $pages pages',
-        'تم استيراد "$title" · $pages صفحات',
+  String importedFileSummary(String title, int pages) => _isArabic
+      ? 'تم استيراد "$title" · ${pages == 1 ? 'صفحة واحدة' : '$pages صفحات'}'
+      : 'Imported "$title" · ${pages == 1 ? '1 page' : '$pages pages'}';
+  String insertedImagePageSummary(String title) => _t(
+        'Inserted image page "$title"',
+        'تم إدراج صفحة صورة "$title"',
       );
   String get plannedToolTooltip => _t(
         'Planned for a future milestone (not implemented yet)',
@@ -271,6 +342,7 @@ class AppLocalizations {
   String get movePageLaterTooltip => _t('Move page later', 'تأخير الصفحة');
   String pageIndicator(int current, int total) =>
       _t('Page $current / $total', 'صفحة $current / $total');
+  String pageIndicatorCompact(int current, int total) => '$current / $total';
 
   // Archive & organization status messaging
   String get saveArchiveButton => _t('Save .noted', 'حفظ ‎.noted');
@@ -352,8 +424,8 @@ class AppLocalizations {
           'لا يستطيع Flutter Listener الخام التحكم في رفض راحة اليد من النظام؛ وضع القلم فقط يحوّل اللمس إلى تصفّح.',
         ),
       StylusLimitation.noCoalescedOrPredictedPoints => _t(
-          'Coalesced and predicted ink samples require native Android/iOS bridges (not yet implemented).',
-          'تتطلب العينات المجمّعة والمتوقعة جسور Android/iOS أصلية (غير منفّذة بعد).',
+          'Using raw Flutter pointer fallback; coalesced and predicted ink samples activate when the native Android/iOS bridge is attached.',
+          'يُستخدم مسار مؤشر Flutter الخام؛ تتفعّل العينات المجمّعة والمتوقعة عند اتصال جسر Android/iOS الأصلي.',
         ),
       StylusLimitation.noPencilDoubleTapOrSqueeze => _t(
           'Apple Pencil double-tap and squeeze require UIPencilInteraction via a native iOS bridge.',
@@ -392,6 +464,24 @@ class AppLocalizations {
       ? _t('Pressure: Unavailable', 'الضغط: غير متاح')
       : _t('Pressure: ${pressure.toStringAsFixed(3)}',
           'الضغط: ${pressure.toStringAsFixed(3)}');
+
+  String sampleTiltLabel(double? tiltRad) {
+    if (tiltRad == null) {
+      return _t('Tilt: Unavailable', 'الميل: غير متاح');
+    }
+    final deg = tiltRad * 57.29577951308232;
+    return _t('Tilt: ${deg.toStringAsFixed(1)}°',
+        'الميل: ${deg.toStringAsFixed(1)}°');
+  }
+
+  String sampleOrientationLabel(double? orientationRad) {
+    if (orientationRad == null) {
+      return _t('Orientation: Unavailable', 'الاتجاه: غير متاح');
+    }
+    final deg = orientationRad * 57.29577951308232;
+    return _t('Orientation: ${deg.toStringAsFixed(1)}°',
+        'الاتجاه: ${deg.toStringAsFixed(1)}°');
+  }
 
   String sampleButtonsLabel(Set<StylusButton> buttons) {
     if (buttons.isEmpty) {

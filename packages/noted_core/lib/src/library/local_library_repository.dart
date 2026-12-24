@@ -4,6 +4,7 @@ import '../io/image_importer.dart';
 import '../io/io_interfaces.dart';
 import '../io/pdf_exporter.dart';
 import '../io/pdf_importer.dart';
+import '../io/pdf_metadata.dart';
 import '../io/png_exporter.dart';
 import '../models/note_models.dart';
 import '../sample/sample_note_factory.dart';
@@ -330,6 +331,7 @@ class LocalLibraryRepository {
     required String notebookId,
     required String title,
     PageBackgroundType backgroundType = PageBackgroundType.ruled,
+    bool isInfinite = false,
   }) async {
     final nbIndex = _requireNotebookIndex(notebookId);
     final trimmed = title.trim();
@@ -351,10 +353,11 @@ class LocalLibraryRepository {
         NotePage(
           id: pageId,
           index: 0,
-          widthPt: 595.0,
-          heightPt: 842.0,
+          widthPt: isInfinite ? 840.0 : 595.0,
+          heightPt: isInfinite ? 1120.0 : 842.0,
           background: PageBackground(type: backgroundType),
           strokes: const <Stroke>[],
+          isInfinite: isInfinite,
         ),
       ],
     );
@@ -423,6 +426,7 @@ class LocalLibraryRepository {
     required String notebookId,
     required String fileName,
     required Uint8List bytes,
+    PdfInspectResult? preInspectedPdf,
   }) async {
     final nbIndex = _requireNotebookIndex(notebookId);
     final ext = _extractExtension(fileName);
@@ -440,6 +444,7 @@ class LocalLibraryRepository {
         fileName: fileName,
         notebookId: notebookId,
         timestampUtc: _nowUtc(),
+        preInspected: preInspectedPdf,
       );
     } else if (importer is ImageNoteImporter) {
       imported = importer.importNote(
@@ -514,12 +519,14 @@ class LocalLibraryRepository {
   }
 
   /// Exports a note (or a single page when [pageIndex] is set) via
-  /// [IoFormatRegistry], passing preserved binary assets automatically.
+  /// [IoFormatRegistry], passing preserved binary assets and optional
+  /// pre-rendered page background images automatically.
   ExportedPayload exportNoteToFormat(
     String noteId,
     String formatId, {
     int? pageIndex,
     double? pngScale,
+    Map<int, Uint8List> renderedPageBackgrounds = const <int, Uint8List>{},
   }) {
     final note = _requireActiveNote(noteId);
     final exporter = _ioRegistry.exporterFor(formatId);
@@ -527,8 +534,20 @@ class LocalLibraryRepository {
       throw ArchiveFormatException('Unsupported export format "$formatId".');
     }
     final assets = assetsForNote(noteId);
-    if (exporter is PdfNoteExporter && pageIndex != null) {
-      return exporter.exportPage(note, pageIndex, assets: assets);
+    if (exporter is PdfNoteExporter) {
+      if (pageIndex != null) {
+        return exporter.exportPage(
+          note,
+          pageIndex,
+          assets: assets,
+          renderedPageBackgrounds: renderedPageBackgrounds,
+        );
+      }
+      return exporter.exportNote(
+        note,
+        assets: assets,
+        renderedPageBackgrounds: renderedPageBackgrounds,
+      );
     }
     if (exporter is PngNoteExporter) {
       return exporter.exportPage(
@@ -536,6 +555,7 @@ class LocalLibraryRepository {
         pageIndex ?? 0,
         scale: pngScale,
         assets: assets,
+        renderedPageBackgrounds: renderedPageBackgrounds,
       );
     }
     return exporter.exportNote(note, assets: assets);
@@ -667,15 +687,17 @@ class LocalLibraryRepository {
   Future<NoteDocument> addPage(
     String noteId, {
     PageBackgroundType backgroundType = PageBackgroundType.ruled,
+    bool isInfinite = false,
   }) async {
     final note = _requireActiveNote(noteId);
     final newPage = NotePage(
       id: _generateId('page'),
       index: note.pages.length,
-      widthPt: 595.0,
-      heightPt: 842.0,
+      widthPt: isInfinite ? 840.0 : 595.0,
+      heightPt: isInfinite ? 1120.0 : 842.0,
       background: PageBackground(type: backgroundType),
       strokes: const <Stroke>[],
+      isInfinite: isInfinite,
     );
     final updated = note.copyWith(
       updatedAtUtc: _nowUtc(),

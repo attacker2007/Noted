@@ -1,10 +1,15 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:noted_core/noted_core.dart';
+import 'package:noted_flutter/pdf/native_pdf_renderer.dart';
+import 'package:noted_flutter/state/app_settings.dart';
+import 'package:noted_flutter/state/platform_io.dart';
 import 'package:path_provider/path_provider.dart';
 
 enum WorkspaceViewState {
@@ -18,6 +23,7 @@ enum StatusBannerKind {
   reopened,
   exported,
   imported,
+  insertedImagePage,
   trashed,
   restored,
   deletedPermanently,
@@ -57,35 +63,34 @@ class StatusBannerData {
 class WorkspaceController extends ChangeNotifier {
   WorkspaceController({
     LocalLibraryRepository? repository,
+    AppSettingsStore? settingsStore,
     String? libraryRootPath,
   })  : _customRepository = repository,
+        _customSettingsStore = settingsStore,
         _libraryRootPath = libraryRootPath {
     _repository = repository ?? LocalLibraryRepository.memory();
+    _settingsStore = settingsStore ?? MemoryAppSettingsStore();
     unawaited(loadWorkspace());
   }
 
   final LocalLibraryRepository? _customRepository;
+  final AppSettingsStore? _customSettingsStore;
   String? _libraryRootPath;
   late LocalLibraryRepository _repository;
+  late AppSettingsStore _settingsStore;
 
   WorkspaceViewState _viewState = WorkspaceViewState.loading;
   String? _selectedNotebookId;
   String? _selectedNoteId;
   CanvasEditSession? _activeSession;
-  ThemeMode _themeMode = ThemeMode.system;
-  Locale _locale = const Locale('en');
-  CanvasPaperMode _canvasPaperMode = CanvasPaperMode.followAppTheme;
-  bool _keepAssetsOnWhitePaper = true;
-  bool _isSidebarOpen = true;
-  bool _autoSaveEnabled = true;
+  AppSettings _settings = AppSettings();
   bool _isSaving = false;
-  bool _longPressWheelEnabled = true;
-  bool _invertedStylusErases = true;
+  bool _pendingSaveRequested = false;
   bool _showStylusProbe = false;
   bool _showTrashView = false;
   String _searchQuery = '';
   String? _selectedTagFilter;
-  StylusActionConfig _stylusActionConfig = StylusActionConfig();
+  int _quickPickerRequestId = 0;
   StatusBannerData? _statusBanner;
   Timer? _autoSaveTimer;
   int _untitledNoteCounter = 1;
@@ -99,20 +104,24 @@ class WorkspaceController extends ChangeNotifier {
   String? get selectedNotebookId => _selectedNotebookId;
   String? get selectedNoteId => _selectedNoteId;
   CanvasEditSession? get activeSession => _activeSession;
-  ThemeMode get themeMode => _themeMode;
-  Locale get locale => _locale;
-  CanvasPaperMode get canvasPaperMode => _canvasPaperMode;
-  bool get keepAssetsOnWhitePaper => _keepAssetsOnWhitePaper;
-  bool get isSidebarOpen => _isSidebarOpen;
-  bool get autoSaveEnabled => _autoSaveEnabled;
+  ThemeMode get themeMode => _settings.themeMode;
+  Locale get locale => Locale(_settings.localeCode);
+  CanvasPaperMode get canvasPaperMode => _settings.canvasPaperMode;
+  bool get keepAssetsOnWhitePaper => _settings.keepAssetsOnWhitePaper;
+  bool get isSidebarOpen => _settings.isSidebarOpen;
+  bool get autoSaveEnabled => _settings.autoSaveEnabled;
   bool get isSaving => _isSaving;
-  bool get longPressWheelEnabled => _longPressWheelEnabled;
-  bool get invertedStylusErases => _invertedStylusErases;
+  bool get longPressWheelEnabled => _settings.longPressWheelEnabled;
+  bool get invertedStylusErases => _settings.invertedStylusErases;
+  PageBackgroundType get defaultPageBackground =>
+      _settings.defaultPageBackground;
+  bool get defaultIsInfinite => _settings.defaultIsInfinite;
+  int get quickPickerRequestId => _quickPickerRequestId;
   bool get showStylusProbe => _showStylusProbe;
   bool get showTrashView => _showTrashView;
   String get searchQuery => _searchQuery;
   String? get selectedTagFilter => _selectedTagFilter;
-  StylusActionConfig get stylusActionConfig => _stylusActionConfig;
+  StylusActionConfig get stylusActionConfig => _settings.stylusActionConfig;
   StatusBannerData? get statusBanner => _statusBanner;
 
   bool get isFiltering =>
@@ -134,16 +143,17 @@ class WorkspaceController extends ChangeNotifier {
   Future<LocalLibraryRepository> _resolveRepository() async {
     final custom = _customRepository;
     if (custom != null) return custom;
+    if (kIsWeb) return LocalLibraryRepository.memory();
 
     if (_libraryRootPath == null) {
       try {
         final docsDir = await getApplicationDocumentsDirectory();
-        final sep = Platform.pathSeparator;
+        final sep = platformPathSeparator;
         _libraryRootPath = '${docsDir.path}${sep}noted_library';
       } on MissingPluginException {
-        _libraryRootPath = _fallbackTempPath();
+        _libraryRootPath = platformFallbackTempPath();
       } catch (_) {
-        _libraryRootPath = _fallbackTempPath();
+        _libraryRootPath = platformFallbackTempPath();
       }
     }
 
@@ -155,15 +165,6 @@ class WorkspaceController extends ChangeNotifier {
       return LocalLibraryRepository.directory(root);
     } catch (_) {
       return LocalLibraryRepository.memory();
-    }
-  }
-
-  static String? _fallbackTempPath() {
-    try {
-      final sep = Platform.pathSeparator;
-      return '${Directory.systemTemp.path}${sep}noted_local_library';
-    } catch (_) {
-      return null;
     }
   }
 
@@ -213,19 +214,56 @@ class WorkspaceController extends ChangeNotifier {
     return _repository.notesInNotebook(nbId);
   }
 
+  void _persistSettings(AppSettings next) {
+    _settings = next;
+    unawaited(_settingsStore.saveSettings(next));
+  }
+
+  Future<void> flushAllPendingSaves() async {
+    _autoSaveTimer?.cancel();
+    await _flushAutoSaveIfNeeded(ignoreInteracting: true);
+    await _settingsStore.saveSettings(_settings);
+  }
+
   Future<void> loadWorkspace() async {
     _viewState = WorkspaceViewState.loading;
     _safeNotify();
 
     try {
       _repository = await _resolveRepository();
+      if (_customSettingsStore != null) {
+        _settingsStore = _customSettingsStore;
+      } else if (!kIsWeb && _customRepository == null && _libraryRootPath != null) {
+        _settingsStore = DirectoryAppSettingsStore(_libraryRootPath!);
+      } else {
+        _settingsStore = MemoryAppSettingsStore();
+      }
+      final loadedSettings = await _settingsStore.loadSettings();
+      if (loadedSettings != null) {
+        _settings = loadedSettings;
+      }
+
       await _repository.initialize(seedSampleIfEmpty: true);
       final nbs = _repository.notebooks;
-      _selectedNotebookId = nbs.isNotEmpty ? nbs.first.id : null;
-      final notes = _selectedNotebookId != null
-          ? _repository.notesInNotebook(_selectedNotebookId!)
-          : const <NoteDocument>[];
-      _selectedNoteId = notes.isNotEmpty ? notes.first.id : null;
+      final savedNbId = _settings.lastSelectedNotebookId;
+      if (savedNbId != null && _repository.notebookById(savedNbId) != null) {
+        _selectedNotebookId = savedNbId;
+      } else {
+        _selectedNotebookId = nbs.isNotEmpty ? nbs.first.id : null;
+      }
+
+      final savedNoteId = _settings.lastSelectedNoteId;
+      if (savedNoteId != null && _repository.noteById(savedNoteId) != null) {
+        final savedNote = _repository.noteById(savedNoteId)!;
+        _selectedNoteId = savedNote.id;
+        _selectedNotebookId = savedNote.notebookId;
+      } else {
+        final notes = _selectedNotebookId != null
+            ? _repository.notesInNotebook(_selectedNotebookId!)
+            : const <NoteDocument>[];
+        _selectedNoteId = notes.isNotEmpty ? notes.first.id : null;
+      }
+
       _rebuildActiveSession();
       _statusBanner = null;
       _viewState = WorkspaceViewState.ready;
@@ -246,19 +284,19 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   void toggleSidebar() {
-    _isSidebarOpen = !_isSidebarOpen;
+    _persistSettings(_settings.copyWith(isSidebarOpen: !_settings.isSidebarOpen));
     _safeNotify();
   }
 
   void setSidebarOpen(bool open) {
-    if (_isSidebarOpen == open) return;
-    _isSidebarOpen = open;
+    if (_settings.isSidebarOpen == open) return;
+    _persistSettings(_settings.copyWith(isSidebarOpen: open));
     _safeNotify();
   }
 
   void setAutoSaveEnabled(bool enabled) {
-    if (_autoSaveEnabled == enabled) return;
-    _autoSaveEnabled = enabled;
+    if (_settings.autoSaveEnabled == enabled) return;
+    _persistSettings(_settings.copyWith(autoSaveEnabled: enabled));
     if (enabled && (_activeSession?.isDirty ?? false)) {
       _scheduleAutoSave();
     } else if (!enabled) {
@@ -268,39 +306,52 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   void setCanvasPaperMode(CanvasPaperMode mode) {
-    if (_canvasPaperMode == mode) return;
-    _canvasPaperMode = mode;
+    if (_settings.canvasPaperMode == mode) return;
+    _persistSettings(_settings.copyWith(canvasPaperMode: mode));
     _safeNotify();
   }
 
   void setKeepAssetsOnWhitePaper(bool enabled) {
-    if (_keepAssetsOnWhitePaper == enabled) return;
-    _keepAssetsOnWhitePaper = enabled;
+    if (_settings.keepAssetsOnWhitePaper == enabled) return;
+    _persistSettings(_settings.copyWith(keepAssetsOnWhitePaper: enabled));
     _safeNotify();
   }
 
   void setLongPressWheelEnabled(bool enabled) {
-    if (_longPressWheelEnabled == enabled) return;
-    _longPressWheelEnabled = enabled;
+    if (_settings.longPressWheelEnabled == enabled) return;
+    _persistSettings(_settings.copyWith(longPressWheelEnabled: enabled));
     _safeNotify();
   }
 
   void setInvertedStylusErases(bool enabled) {
-    if (_invertedStylusErases == enabled) return;
-    _invertedStylusErases = enabled;
+    if (_settings.invertedStylusErases == enabled) return;
+    _persistSettings(_settings.copyWith(invertedStylusErases: enabled));
     _activeSession?.setInvertedStylusErases(enabled);
     _safeNotify();
   }
 
+  void setDefaultPageBackground(PageBackgroundType type) {
+    if (type == PageBackgroundType.asset) return;
+    if (_settings.defaultPageBackground == type) return;
+    _persistSettings(_settings.copyWith(defaultPageBackground: type));
+    _safeNotify();
+  }
+
+  void setDefaultIsInfinite(bool isInfinite) {
+    if (_settings.defaultIsInfinite == isInfinite) return;
+    _persistSettings(_settings.copyWith(defaultIsInfinite: isInfinite));
+    _safeNotify();
+  }
+
   void setThemeMode(ThemeMode mode) {
-    if (_themeMode == mode) return;
-    _themeMode = mode;
+    if (_settings.themeMode == mode) return;
+    _persistSettings(_settings.copyWith(themeMode: mode));
     _safeNotify();
   }
 
   void setLocale(Locale locale) {
-    if (_locale == locale) return;
-    _locale = locale;
+    if (_settings.localeCode == locale.languageCode) return;
+    _persistSettings(_settings.copyWith(localeCode: locale.languageCode));
     _safeNotify();
   }
 
@@ -340,6 +391,12 @@ class WorkspaceController extends ChangeNotifier {
     _selectedTagFilter = null;
     final notes = _repository.notesInNotebook(notebookId);
     _selectedNoteId = notes.isNotEmpty ? notes.first.id : null;
+    _persistSettings(
+      _settings.copyWith(
+        lastSelectedNotebookId: _selectedNotebookId,
+        lastSelectedNoteId: _selectedNoteId,
+      ),
+    );
     _rebuildActiveSession();
     _statusBanner = null;
     _safeNotify();
@@ -351,6 +408,12 @@ class WorkspaceController extends ChangeNotifier {
     unawaited(_flushAutoSaveIfNeeded());
     _selectedNoteId = noteId;
     _selectedNotebookId = note.notebookId;
+    _persistSettings(
+      _settings.copyWith(
+        lastSelectedNotebookId: _selectedNotebookId,
+        lastSelectedNoteId: _selectedNoteId,
+      ),
+    );
     _showTrashView = false;
     _rebuildActiveSession();
     _statusBanner = null;
@@ -368,6 +431,12 @@ class WorkspaceController extends ChangeNotifier {
       _showTrashView = false;
       _selectedNotebookId = created.id;
       _selectedNoteId = null;
+      _persistSettings(
+        _settings.copyWith(
+          lastSelectedNotebookId: created.id,
+          lastSelectedNoteId: null,
+        ),
+      );
       _activeSession = null;
     });
   }
@@ -405,12 +474,22 @@ class WorkspaceController extends ChangeNotifier {
             ? _repository.notesInNotebook(_selectedNotebookId!)
             : const <NoteDocument>[];
         _selectedNoteId = notes.isNotEmpty ? notes.first.id : null;
+        _persistSettings(
+          _settings.copyWith(
+            lastSelectedNotebookId: _selectedNotebookId,
+            lastSelectedNoteId: _selectedNoteId,
+          ),
+        );
         _rebuildActiveSession();
       }
     });
   }
 
-  Future<void> createEmptyNote(String title) async {
+  Future<void> createEmptyNote(
+    String title, {
+    bool? isInfinite,
+    PageBackgroundType? backgroundType,
+  }) async {
     final nbId = _selectedNotebookId;
     if (nbId == null) return;
     await _flushAutoSaveIfNeeded();
@@ -418,10 +497,18 @@ class WorkspaceController extends ChangeNotifier {
       final created = await _repository.createNote(
         notebookId: nbId,
         title: title,
+        backgroundType: backgroundType ?? _settings.defaultPageBackground,
+        isInfinite: isInfinite ?? _settings.defaultIsInfinite,
       );
       _untitledNoteCounter++;
       _showTrashView = false;
       _selectedNoteId = created.id;
+      _persistSettings(
+        _settings.copyWith(
+          lastSelectedNotebookId: _selectedNotebookId,
+          lastSelectedNoteId: created.id,
+        ),
+      );
       _rebuildActiveSession();
     });
   }
@@ -489,6 +576,12 @@ class WorkspaceController extends ChangeNotifier {
       if (_selectedNoteId == noteId) {
         final notes = visibleNotes;
         _selectedNoteId = notes.isNotEmpty ? notes.first.id : null;
+        _persistSettings(
+          _settings.copyWith(
+            lastSelectedNotebookId: _selectedNotebookId,
+            lastSelectedNoteId: _selectedNoteId,
+          ),
+        );
         _rebuildActiveSession();
       }
       _statusBanner = const StatusBannerData(kind: StatusBannerKind.trashed);
@@ -506,6 +599,12 @@ class WorkspaceController extends ChangeNotifier {
       );
       _selectedNotebookId = restored.notebookId;
       _selectedNoteId = restored.id;
+      _persistSettings(
+        _settings.copyWith(
+          lastSelectedNotebookId: restored.notebookId,
+          lastSelectedNoteId: restored.id,
+        ),
+      );
       _showTrashView = false;
       _rebuildActiveSession();
       _statusBanner = const StatusBannerData(kind: StatusBannerKind.restored);
@@ -541,10 +640,44 @@ class WorkspaceController extends ChangeNotifier {
     if (session == null) return;
     await _runMutation(() async {
       await _repository.saveNote(session.document);
-      final updated = await _repository.addPage(session.document.id);
+      final currentBg = session.activePage.background.type;
+      final nextBg = currentBg == PageBackgroundType.asset
+          ? _settings.defaultPageBackground
+          : currentBg;
+      final updated = await _repository.addPage(
+        session.document.id,
+        backgroundType: nextBg,
+      );
       session.replaceDocument(updated, clearHistory: false);
       session.selectPage(updated.pages.length - 1);
     });
+  }
+
+  void setActivePageLayout(PageBackgroundType type) {
+    final session = _activeSession;
+    if (session == null || type == PageBackgroundType.asset) return;
+    if (session.setActivePageBackground(PageBackground(type: type))) {
+      _scheduleAutoSaveIfEnabled();
+      _safeNotify();
+    }
+  }
+
+  void setAllPagesLayout(PageBackgroundType type) {
+    final session = _activeSession;
+    if (session == null || type == PageBackgroundType.asset) return;
+    if (session.setAllPagesBackground(type)) {
+      _scheduleAutoSaveIfEnabled();
+      _safeNotify();
+    }
+  }
+
+  void setActivePageInfinite(bool isInfinite) {
+    final session = _activeSession;
+    if (session == null) return;
+    if (session.setActivePageInfinite(isInfinite)) {
+      _scheduleAutoSaveIfEnabled();
+      _safeNotify();
+    }
   }
 
   Future<void> deleteActivePage() async {
@@ -603,7 +736,7 @@ class WorkspaceController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   void handleActiveSessionChanged() {
-    if (_autoSaveEnabled && (_activeSession?.isDirty ?? false)) {
+    if (_settings.autoSaveEnabled && (_activeSession?.isDirty ?? false)) {
       _scheduleAutoSave();
     }
     _safeNotify();
@@ -618,21 +751,33 @@ class WorkspaceController extends ChangeNotifier {
 
   void setStylusOnlyDraw(bool enabled) {
     final session = _activeSession;
-    if (session == null) return;
+    _persistSettings(_settings.copyWith(stylusOnlyDraw: enabled));
+    if (session == null) {
+      _safeNotify();
+      return;
+    }
     session.setStylusOnlyDraw(enabled);
     _safeNotify();
   }
 
   void setEraserMode(EraserMode mode) {
     final session = _activeSession;
-    if (session == null) return;
+    _persistSettings(_settings.copyWith(eraserMode: mode));
+    if (session == null) {
+      _safeNotify();
+      return;
+    }
     session.setEraserMode(mode);
     _safeNotify();
   }
 
   void setEraserRadiusPt(double radiusPt) {
     final session = _activeSession;
-    if (session == null) return;
+    _persistSettings(_settings.copyWith(eraserRadiusPt: radiusPt));
+    if (session == null) {
+      _safeNotify();
+      return;
+    }
     session.setEraserRadiusPt(radiusPt);
     _safeNotify();
   }
@@ -673,7 +818,8 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   void setStylusButtonAction(StylusButton button, StylusAction action) {
-    _stylusActionConfig = _stylusActionConfig.withBinding(button, action);
+    final nextConfig = _settings.stylusActionConfig.withBinding(button, action);
+    _persistSettings(_settings.copyWith(stylusActionConfig: nextConfig));
     _safeNotify();
   }
 
@@ -683,13 +829,22 @@ class WorkspaceController extends ChangeNotifier {
   ) {
     final session = _activeSession;
     if (session == null) return;
-    final resolution = _stylusActionConfig.resolveAction(
-      event.button,
-      capabilities,
-    );
-    final resolved = resolution.resolvedAction;
-    if (resolved == null) return;
-    if (session.applyStylusAction(resolved)) {
+    // Live hardware button events are respected even when the driver status
+    // was initially `unknown`; only explicitly `unsupported` buttons or `none`
+    // bindings are ignored.
+    if (capabilities.buttonStatus(event.button) ==
+        StylusCapabilityStatus.unsupported) {
+      return;
+    }
+    final action = _settings.stylusActionConfig.bindings[event.button] ??
+        StylusAction.none;
+    if (action == StylusAction.none) return;
+    if (action == StylusAction.openColorPicker) {
+      _quickPickerRequestId++;
+      _safeNotify();
+      return;
+    }
+    if (session.applyStylusAction(action)) {
       _scheduleAutoSaveIfEnabled();
       _safeNotify();
     }
@@ -708,6 +863,7 @@ class WorkspaceController extends ChangeNotifier {
           opacity: current.opacity,
         ),
       );
+      _persistSettings(_settings.copyWith(highlighterColorArgb: colorArgb));
     } else {
       final current = session.penConfig;
       session.setPenConfig(
@@ -718,6 +874,7 @@ class WorkspaceController extends ChangeNotifier {
           opacity: current.opacity,
         ),
       );
+      _persistSettings(_settings.copyWith(penColorArgb: colorArgb));
     }
     _safeNotify();
   }
@@ -735,6 +892,7 @@ class WorkspaceController extends ChangeNotifier {
           opacity: current.opacity,
         ),
       );
+      _persistSettings(_settings.copyWith(highlighterWidthPt: widthPt));
     } else {
       final current = session.penConfig;
       session.setPenConfig(
@@ -745,6 +903,7 @@ class WorkspaceController extends ChangeNotifier {
           opacity: current.opacity,
         ),
       );
+      _persistSettings(_settings.copyWith(penWidthPt: widthPt));
     }
     _safeNotify();
   }
@@ -764,18 +923,18 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   void cycleThemeMode() {
-    _themeMode = switch (_themeMode) {
+    final next = switch (_settings.themeMode) {
       ThemeMode.system => ThemeMode.light,
       ThemeMode.light => ThemeMode.dark,
       ThemeMode.dark => ThemeMode.system,
     };
+    _persistSettings(_settings.copyWith(themeMode: next));
     _safeNotify();
   }
 
   void toggleLocale() {
-    _locale = _locale.languageCode == 'en'
-        ? const Locale('ar')
-        : const Locale('en');
+    final next = _settings.localeCode == 'en' ? 'ar' : 'en';
+    _persistSettings(_settings.copyWith(localeCode: next));
     _safeNotify();
   }
 
@@ -789,7 +948,7 @@ class WorkspaceController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   void _scheduleAutoSaveIfEnabled() {
-    if (_autoSaveEnabled) {
+    if (_settings.autoSaveEnabled) {
       _scheduleAutoSave();
     }
   }
@@ -801,10 +960,18 @@ class WorkspaceController extends ChangeNotifier {
     });
   }
 
-  Future<void> _flushAutoSaveIfNeeded() async {
+  Future<void> _flushAutoSaveIfNeeded({bool ignoreInteracting = false}) async {
     _autoSaveTimer?.cancel();
     final session = _activeSession;
     if (session == null || !session.isDirty) return;
+    if (!ignoreInteracting && session.isInteracting) {
+      _scheduleAutoSave();
+      return;
+    }
+    if (_isSaving) {
+      _pendingSaveRequested = true;
+      return;
+    }
     _isSaving = true;
     _safeNotify();
     try {
@@ -818,6 +985,12 @@ class WorkspaceController extends ChangeNotifier {
     } finally {
       _isSaving = false;
       _safeNotify();
+      if (_pendingSaveRequested && (_activeSession?.isDirty ?? false)) {
+        _pendingSaveRequested = false;
+        _scheduleAutoSave();
+      } else {
+        _pendingSaveRequested = false;
+      }
     }
   }
 
@@ -885,6 +1058,78 @@ class WorkspaceController extends ChangeNotifier {
     );
   }
 
+  Future<Map<int, Uint8List>> _buildRenderedPageBackgrounds({
+    required NoteDocument note,
+    required String formatId,
+    int? pageIndex,
+  }) async {
+    if (formatId != pdfExportFormatId && formatId != pngExportFormatId) {
+      return const <int, Uint8List>{};
+    }
+
+    final assets = _repository.assetsForNote(note.id);
+    if (assets.isEmpty) {
+      return const <int, Uint8List>{};
+    }
+
+    final assetRefsById = <String, AssetRef>{
+      for (final ref in note.assets) ref.id: ref,
+    };
+    final targetIndices = pageIndex != null
+        ? <int>[pageIndex]
+        : List<int>.generate(note.pages.length, (int i) => i);
+
+    final rendered = <int, Uint8List>{};
+    for (final idx in targetIndices) {
+      if (idx < 0 || idx >= note.pages.length) continue;
+      final page = note.pages[idx];
+      if (page.background.type != PageBackgroundType.asset ||
+          page.background.assetId == null) {
+        continue;
+      }
+      final ref = assetRefsById[page.background.assetId!];
+      final rawBytes = assets[page.background.assetId!];
+      if (ref == null || rawBytes == null || rawBytes.isEmpty) continue;
+
+      if (ref.mimeType == 'application/pdf') {
+        final pdfPng = await NativePdfRenderer.instance.renderPage(
+          assetId: ref.id,
+          pdfBytes: rawBytes,
+          pageIndex: page.background.assetPageIndex ?? 0,
+          scale: 3.0,
+          maxDimension: 3072.0,
+        );
+        if (pdfPng != null && pdfPng.isNotEmpty) {
+          rendered[idx] = pdfPng;
+        }
+      } else if (formatId == pngExportFormatId &&
+          ref.mimeType == 'image/jpeg') {
+        final transcoded = await _transcodeImageToPng(rawBytes);
+        if (transcoded != null && transcoded.isNotEmpty) {
+          rendered[idx] = transcoded;
+        }
+      }
+    }
+    return rendered;
+  }
+
+  Future<Uint8List?> _transcodeImageToPng(Uint8List imageBytes) async {
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      codec = await ui.instantiateImageCodec(imageBytes);
+      final frame = await codec.getNextFrame();
+      image = frame.image;
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      return byteData?.buffer.asUint8List();
+    } catch (_) {
+      return null;
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+    }
+  }
+
   Future<void> _exportActiveWithSaveDialog({
     required String formatId,
     required String label,
@@ -895,13 +1140,72 @@ class WorkspaceController extends ChangeNotifier {
     await _runMutation(() async {
       await _repository.saveNote(session.document);
       session.markSaved();
-      final payload = _repository.exportNoteToFormat(
-        session.document.id,
-        formatId,
-        pageIndex: pageIndex,
-      );
 
-      final Uri? savedUri = await FilePicker.saveFile(
+      ExportedPayload? nativePdfPayload;
+      if (formatId == pdfExportFormatId) {
+        final note = session.document;
+        final assets = _repository.assetsForNote(note.id);
+        final targetIndices = pageIndex != null
+            ? <int>[pageIndex]
+            : List<int>.generate(note.pages.length, (int i) => i);
+        final assetRefsById = <String, AssetRef>{
+          for (final ref in note.assets) ref.id: ref,
+        };
+        final hasPdfAssetPage = targetIndices.any((int idx) {
+          if (idx < 0 || idx >= note.pages.length) return false;
+          final page = note.pages[idx];
+          if (page.background.type != PageBackgroundType.asset ||
+              page.background.assetId == null) {
+            return false;
+          }
+          return assetRefsById[page.background.assetId!]?.mimeType ==
+              'application/pdf';
+        });
+        if (hasPdfAssetPage) {
+          final nativeBytes =
+              await NativePdfRenderer.instance.exportAnnotatedPdf(
+            note: note,
+            assets: assets,
+            pageIndex: pageIndex,
+          );
+          if (nativeBytes != null && nativeBytes.isNotEmpty) {
+            final cleanName = note.title
+                .trim()
+                .toLowerCase()
+                .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+                .replaceAll(RegExp(r'^-+|-+$'), '');
+            final baseName = cleanName.isEmpty ? 'note' : cleanName;
+            nativePdfPayload = ExportedPayload(
+              bytes: nativeBytes,
+              formatId: pdfExportFormatId,
+              fileExtension: pdfFileExtension,
+              mimeType: pdfMimeType,
+              suggestedFileName: pageIndex != null
+                  ? '$baseName-page-${pageIndex + 1}.$pdfFileExtension'
+                  : '$baseName.$pdfFileExtension',
+            );
+          }
+        }
+      }
+
+      final ExportedPayload payload;
+      if (nativePdfPayload != null) {
+        payload = nativePdfPayload;
+      } else {
+        final renderedBackgrounds = await _buildRenderedPageBackgrounds(
+          note: session.document,
+          formatId: formatId,
+          pageIndex: pageIndex,
+        );
+        payload = _repository.exportNoteToFormat(
+          session.document.id,
+          formatId,
+          pageIndex: pageIndex,
+          renderedPageBackgrounds: renderedBackgrounds,
+        );
+      }
+
+      final String? savedPath = await FilePicker.saveFile(
         fileName: payload.suggestedFileName,
         bytes: payload.bytes,
         type: FileType.custom,
@@ -909,33 +1213,40 @@ class WorkspaceController extends ChangeNotifier {
       );
 
       // User canceled the native Save dialog.
-      if (savedUri == null) {
+      if (savedPath == null) {
         return;
       }
 
-      final savedDisplayPath = savedUri.scheme == 'file'
-          ? savedUri.toFilePath()
-          : savedUri.toString();
-
       // Desktop saveFile dialogs may return a path without writing bytes.
-      try {
-        if (savedUri.scheme == 'file' || savedUri.scheme.isEmpty) {
-          final target = File(savedDisplayPath);
-          if (!target.existsSync() || target.lengthSync() == 0) {
-            target.writeAsBytesSync(payload.bytes, flush: true);
-          }
-        }
-      } catch (_) {
-        // Ignore on Android/iOS when the picker already persisted the bytes.
+      if (!kIsWeb && !savedPath.startsWith('content://')) {
+        await platformWriteFileBytesIfEmpty(savedPath, payload.bytes);
       }
 
       _statusBanner = StatusBannerData(
         kind: StatusBannerKind.exported,
         formatLabel: label,
         byteLength: payload.bytes.length,
-        filePath: savedDisplayPath,
+        filePath: savedPath,
       );
     });
+  }
+
+  Future<Uint8List?> _readPlatformFileBytes(PlatformFile picked) async {
+    Uint8List? bytes = picked.bytes;
+    if (bytes == null &&
+        !kIsWeb &&
+        picked.path != null &&
+        picked.path!.isNotEmpty) {
+      bytes = await platformReadFileBytes(picked.path!);
+    }
+    if (bytes == null && picked.readStream != null) {
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in picked.readStream!) {
+        builder.add(chunk);
+      }
+      bytes = builder.takeBytes();
+    }
+    return bytes;
   }
 
   /// Opens the native OS file manager to pick `.pdf`, `.png`, `.jpg`, `.jpeg`,
@@ -945,37 +1256,89 @@ class WorkspaceController extends ChangeNotifier {
     if (nbId == null) return;
 
     await _runMutation(() async {
-      final List<PlatformFile> files = await FilePicker.pickFiles(
+      final FilePickerResult? result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>['pdf', 'png', 'jpg', 'jpeg', 'noted'],
+        withData: true,
       );
-      if (files.isEmpty) {
+      if (result == null || result.files.isEmpty) {
         // User canceled the picker — clean no-op.
         return;
       }
 
-      final picked = files.first;
-      final Uint8List bytes = await picked.readAsBytes();
-      if (bytes.isEmpty) {
+      final picked = result.files.first;
+      final Uint8List? bytes = await _readPlatformFileBytes(picked);
+      if (bytes == null || bytes.isEmpty) {
         throw const ArchiveFormatException(
           'Could not read bytes from the selected file.',
         );
+      }
+
+      PdfInspectResult? preInspectedPdf;
+      if (picked.name.toLowerCase().endsWith('.pdf')) {
+        preInspectedPdf = await NativePdfRenderer.instance.inspectPdf(bytes);
       }
 
       final imported = await _repository.importExternalFile(
         notebookId: nbId,
         fileName: picked.name,
         bytes: bytes,
+        preInspectedPdf: preInspectedPdf,
       );
       _showTrashView = false;
       _searchQuery = '';
       _selectedTagFilter = null;
       _selectedNoteId = imported.note.id;
+      _persistSettings(
+        _settings.copyWith(
+          lastSelectedNotebookId: nbId,
+          lastSelectedNoteId: imported.note.id,
+        ),
+      );
       _rebuildActiveSession();
       _statusBanner = StatusBannerData(
         kind: StatusBannerKind.imported,
         title: imported.note.title,
         pageCount: imported.note.pages.length,
+      );
+    });
+  }
+
+  /// Picks a PNG or JPEG image and appends it as a new page on the active note.
+  Future<void> insertImagePageViaPicker() async {
+    final session = _activeSession;
+    if (session == null) return;
+
+    await _runMutation(() async {
+      final FilePickerResult? result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const <String>['png', 'jpg', 'jpeg'],
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) {
+        return;
+      }
+
+      final picked = result.files.first;
+      final Uint8List? bytes = await _readPlatformFileBytes(picked);
+      if (bytes == null || bytes.isEmpty) {
+        throw const ArchiveFormatException(
+          'Could not read bytes from the selected file.',
+        );
+      }
+
+      await _repository.saveNote(session.document);
+      final updated = await _repository.addImagePageToNote(
+        noteId: session.document.id,
+        fileName: picked.name,
+        imageBytes: bytes,
+      );
+      session.replaceDocument(updated, clearHistory: false);
+      session.selectPage(updated.pages.length - 1);
+      _statusBanner = StatusBannerData(
+        kind: StatusBannerKind.insertedImagePage,
+        title: picked.name,
+        pageCount: updated.pages.length,
       );
     });
   }
@@ -1002,13 +1365,24 @@ class WorkspaceController extends ChangeNotifier {
     _activeSession = CanvasEditSession(
       document: note,
       toolMode: previous?.toolMode ?? CanvasToolMode.pen,
-      penConfig: previous?.penConfig ?? CanvasEditSession.defaultPenConfig,
+      penConfig: previous?.penConfig ??
+          StrokeToolConfig(
+            kind: StrokeToolKind.pen,
+            colorArgb: _settings.penColorArgb,
+            baseWidthPt: _settings.penWidthPt,
+            opacity: 1.0,
+          ),
       highlighterConfig: previous?.highlighterConfig ??
-          CanvasEditSession.defaultHighlighterConfig,
-      eraserMode: previous?.eraserMode ?? EraserMode.wholeStroke,
-      eraserRadiusPt: previous?.eraserRadiusPt ?? 12.0,
-      stylusOnlyDraw: previous?.stylusOnlyDraw ?? false,
-      invertedStylusErases: _invertedStylusErases,
+          StrokeToolConfig(
+            kind: StrokeToolKind.highlighter,
+            colorArgb: _settings.highlighterColorArgb,
+            baseWidthPt: _settings.highlighterWidthPt,
+            opacity: 0.40,
+          ),
+      eraserMode: previous?.eraserMode ?? _settings.eraserMode,
+      eraserRadiusPt: previous?.eraserRadiusPt ?? _settings.eraserRadiusPt,
+      stylusOnlyDraw: previous?.stylusOnlyDraw ?? _settings.stylusOnlyDraw,
+      invertedStylusErases: _settings.invertedStylusErases,
     );
   }
 }

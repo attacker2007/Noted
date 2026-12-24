@@ -29,8 +29,9 @@ class PdfNoteImporter implements NoteImporter {
     String notebookId = 'nb-imported',
     String? noteId,
     DateTime? timestampUtc,
+    PdfInspectResult? preInspected,
   }) {
-    final inspected = PdfMetadata.inspect(bytes);
+    final inspected = preInspected ?? PdfMetadata.inspect(bytes);
     final now = (timestampUtc ?? DateTime.now()).toUtc();
     final stamp = now.microsecondsSinceEpoch;
     final resolvedNoteId = noteId ?? 'note-pdf-$stamp';
@@ -77,8 +78,9 @@ class PdfNoteImporter implements NoteImporter {
 
     final warnings = <String>[
       ...inspected.warnings,
-      'Original PDF bytes are preserved verbatim inside .noted; visual '
-          'rendering of PDF page contents requires native PDFKit/PdfRenderer.',
+      if (preInspected == null)
+        'Original PDF bytes are preserved verbatim inside .noted; visual '
+            'rendering of PDF page contents requires native PDFKit/PdfRenderer.',
     ];
 
     return ImportedNoteResult(

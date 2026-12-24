@@ -108,15 +108,19 @@ jobs:
             PRERELEASE_FLAG="--prerelease"
           fi
           {
-            printf '%s\n' "Preview beta release of **Noted**."
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+              printf '%s\n' "Final preview beta release of **Noted** (\`${GITHUB_REF_NAME}\`)."
+            else
+              printf '%s\n' "Release **${GITHUB_REF_NAME}** of **Noted**."
+            fi
             printf '\n'
             printf '%s\n' "- Pure Dart core (\`noted_core\`) verified on CI (\`dart analyze\` + all 5 test suites)."
             printf '%s\n' "- Flutter app analyzed, widget-tested, and built as a **release-signed Android APK** (\`io.github.attacker2007.noted\`)."
             printf '%s\n' "- Uses a permanent release signing key so future releases update cleanly in-place without package conflicts."
-            printf '%s\n' "- **One-time note for \`v0.1.0-beta.1\` users**: because \`v0.1.0-beta.1\` used the default \`com.example.noted_flutter\` package ID with a one-off debug key, uninstall \`v0.1.0-beta.1\` once before installing this release."
+            printf '%s\n' "- **Note for \`v0.1.0-beta.1\` users**: if upgrading directly from \`v0.1.0-beta.1\`, uninstall it once first (\`v0.1.0-beta.1\` used \`com.example.noted_flutter\` with a temporary debug key). Upgrades from \`v0.1.0-beta.2\` update in-place."
             printf '%s\n' "- Includes \`sample.noted\` (\`.noted\` v1.0.0 lossless archive sample)."
             printf '\n'
-            printf '%s\n' "See \`CHANGELOG.md\` for full release notes and known beta limitations."
+            printf '%s\n' "See \`CHANGELOG.md\` for full release notes."
           } > dist/release-notes.md
           gh release create "$GITHUB_REF_NAME" \
             "dist/noted-${GITHUB_REF_NAME}-android.apk" \
